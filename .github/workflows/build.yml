@@ -54,7 +54,7 @@ jobs:
   macos:
     name: macOS installer (.pkg, Apple Silicon and Intel)
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       HAS_MAC_CERTS: ${{ secrets.MAC_CERTS_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
