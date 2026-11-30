@@ -426,17 +426,19 @@ void TopDisplay::paintMeters (juce::Graphics& g)
     g.setColour (panelEdge);
     g.fillRect (mx + 98.0f, 98.0f, 1.0f, 116.0f);
 
-    for (int m = 0; m < kNumModules; ++m)
+    static const int shown[kNumModules] = { kPitch, kPunch, kComp, kSat, kSub, kAir, kClip, kBite, kVerb };
+    for (int i = 0; i < kNumModules; ++i)
     {
-        static const char* shortNames[kNumModules] = { "PUN", "COM", "SAT", "SUB", "AIR", "CLI", "BIT", "VRB" };
-        const float bx = mx + 105.0f + (float) m * 23.0f;
+        const int m = shown[i];
+        static const char* shortNames[kNumModules] = { "PUN", "COM", "SAT", "SUB", "AIR", "CLI", "BIT", "VRB", "PIT" };
+        const float bx = mx + 105.0f + (float) i * 20.5f;
         const auto c = col::module (m);
         const float lv = modLevel[(size_t) m];
-        segMeter (g, bx, 100.0f, 15.0f, 100.0f, lv, 12, { { 0.0f, c.interpolatedWith (juce::Colours::black, 0.5f) },
+        segMeter (g, bx, 100.0f, 14.0f, 100.0f, lv, 12, { { 0.0f, c.interpolatedWith (juce::Colours::black, 0.5f) },
                                                           { 1.0f, c.interpolatedWith (juce::Colours::white, 0.3f) } }, 2.0f);
         g.setColour (lv > 0.02f ? c : rgb (50, 48, 56));
-        g.fillEllipse (bx + 5.5f, 203.0f, 4.0f, 4.0f);
-        label (g, bx + 7.5f, 209.0f, shortNames[m], rgb (150, 144, 150), 6.3f, W::bold, 0);
+        g.fillEllipse (bx + 5.0f, 203.0f, 4.0f, 4.0f);
+        label (g, bx + 7.0f, 209.0f, shortNames[m], rgb (150, 144, 150), 6.3f, W::bold, 0);
     }
 }
 } // namespace hitt::ui

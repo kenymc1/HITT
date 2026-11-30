@@ -78,6 +78,28 @@ public:
     void undo();
     void redo();
 
+    // ---- MOVE: GROOVE and LFO, dragged onto knobs
+    static constexpr int maxMoves = 8;
+    enum MoveSource { moveGroove = 0, moveLfo = 1 };
+    struct MoveAssign
+    {
+        int param = -1; int source = moveGroove; float depth = 0.0f;
+        bool operator== (const MoveAssign& o) const { return param == o.param && source == o.source && depth == o.depth; }
+    };
+    static bool canBeMoved (const std::string& paramId);
+    /** Index of the MOVE slot driving this knob, or -1. */
+    int findMove (const std::string& paramId) const;
+    const MoveAssign& getMove (int slot) const { return moves[(size_t) juce::jlimit (0, maxMoves - 1, slot)]; }
+    /** Assigns a source to a knob. Returns an empty string, or why it could not. */
+    juce::String assignMove (const std::string& paramId, int source);
+    void setMoveDepth (const std::string& paramId, float depth);
+    void removeMove (const std::string& paramId);
+    void clearMoves();
+    int countMoves() const;
+    /** The knob's value right now, including the movement (0..1 of its range). */
+    float getMovedValue (int slot) const { return moveNow[(size_t) juce::jlimit (0, maxMoves - 1, slot)].load(); }
+    float getSourceValue (int source) const { return source == moveLfo ? lfoNow.load() : grooveNow.load(); }
+
     // ---- BITE: your own sample
     juce::String loadBiteSample (const juce::File& f);   // empty string = ok
     juce::String getBiteSampleName() const { return juce::File (apvts.state.getProperty ("biteSample").toString()).getFileNameWithoutExtension(); }
@@ -94,7 +116,14 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    hitt::EngineParams readParams() const;
+    struct MoveOffsets { std::array<int, maxMoves> param {}; std::array<float, maxMoves> offset {}; int count = 0; };
+    hitt::EngineParams readParams (const MoveOffsets* moved = nullptr) const;
+    void updateMoveSources (const juce::AudioBuffer<float>& input, MoveOffsets& out);
+    void publishMoves();
+    void applyMoves (const std::vector<MoveAssign>& incoming, bool respectLocks);
+    void loadMovesFromState();
+    static std::string moveToString (const MoveAssign& a);
+    static MoveAssign moveFromString (const juce::String& s);
     void setParamPlain (const juce::String& id, float plain);
     void handleAsyncUpdate() override;
     void timerCallback() override;
@@ -114,6 +143,20 @@ private:
     hitt::Engine engine;
     std::vector<std::pair<std::string, std::atomic<float>*>> rawParams;
     std::unordered_map<std::string, std::atomic<float>*> paramMap;
+    std::unordered_map<std::string, int> paramIndex;
+    std::vector<juce::RangedAudioParameter*> rangedParams;
+    std::vector<std::atomic<float>*> rawByIndex;
+
+    // MOVE (moves[] belongs to the message thread, moveRt is what the audio thread reads)
+    std::array<MoveAssign, maxMoves> moves {};
+    struct MoveRt { std::atomic<int> param { -1 }, source { 0 }; std::atomic<float> depth { 0.0f }; };
+    std::array<MoveRt, maxMoves> moveRt;
+    std::array<std::atomic<float>, maxMoves> moveNow {};
+    std::atomic<float> grooveNow { 0.0f }, lfoNow { 0.0f };
+    hitt::GrooveFollower groove;
+    double lfoPhase = 0.0;
+    float lfoRandom = 0.0f, lfoRandomTarget = 0.0f, lfoLastPhase = 0.0f;
+    juce::Random lfoRng { 0x4c464f };
     std::atomic<float>* p (const std::string& id) const { return paramMap.at (id); }
 
     std::atomic<bool> lastLinear { false };

@@ -6,18 +6,20 @@
 
 namespace hitt
 {
-// Indices are stable (they name the parameters). BITE and VERB were added in 0.3.
-enum ModuleIndex { kPunch = 0, kComp, kSat, kSub, kAir, kClip, kBite, kVerb, kNumModules };
+// Indices are stable (they name the parameters and the lock bits). BITE and VERB were added in 0.3, PITCH in 0.4.
+enum ModuleIndex { kPunch = 0, kComp, kSat, kSub, kAir, kClip, kBite, kVerb, kPitch, kNumModules };
 
-struct SlotParams   { bool on = true; float inputDb = 0.0f; float mix = 1.0f; int mode = 0; };
+/** focus: -1 works only on the hits, 0 on everything, +1 only on the tails between hits. */
+struct SlotParams   { bool on = true; float inputDb = 0.0f; float mix = 1.0f; int mode = 0; float focus = 0.0f; };
 struct PunchParams  { float weight = 0, bite = 0, bloom = 0, ring = 0; };          // -1..1
-struct CompParams   { float squeeze = 0.3f, speed = 0.5f, breathe = 0.4f, tilt = 0; }; // 0..1, tilt -1..1
+struct CompParams   { float squeeze = 0.3f, speed = 0.5f, breathe = 0.4f, tilt = 0, lift = 0.5f; }; // 0..1, tilt -1..1
 struct SatParams    { float edge = 0.2f, warmth = 0.4f, guard = 0.5f, age = 0, flutter = 0; }; // 0..1
 struct SubParams    { float tuneHz = 50, decayMs = 400, color = 0.1f, lowCutHz = 28, duck = 0.6f, levelDb = -6, sens = 0.5f; };
 struct AirParams    { float amount = 0.25f, focusHz = 8000, smooth = 0.3f, width = 0.2f; }; // 0..1
 struct ClipParams   { float ceilingDb = -0.3f, soft = 0.4f, grit = 0, sheen = 0; };    // sheen -1..1
 struct BiteParams   { float amount = 0.3f, lengthMs = 60, tone = 0, triggerDb = -24, width = 1.0f; }; // tone -1..1, width 0..1.5
 struct VerbParams   { float size = 0.5f, decaySec = 1.2f, preDelayMs = 10, tone = 0, duck = 0.3f, width = 1.0f; }; // tone -1..1
+struct PitchParams  { float semis = 0, cents = 0, body = 0, drift = 0, glideMs = 80; };  // body -1..1, drift 0..1
 
 /** Runs after the chain: tone, density and the whole-plugin dry/wet. */
 struct MasterParams
@@ -27,6 +29,7 @@ struct MasterParams
     float loCutHz = 20.0f;     // 20 = off
     float lowDb = 0.0f, highDb = 0.0f;
     float hiCutHz = 20000.0f;  // 20000 = off
+    int stack = 1;             // DENSITY stages: 1, 2 or 4
 };
 
 struct EngineParams
@@ -40,12 +43,17 @@ struct EngineParams
     ClipParams  clip;
     BiteParams  bite;
     VerbParams  verb;
+    PitchParams pitch;
     MasterParams master;
     float inputDb = 0.0f, outputDb = 0.0f;
     bool linearPhase = false;
-    std::array<int, kNumModules> order { kPunch, kComp, kSat, kSub, kBite, kAir, kClip, kVerb };
+    std::array<int, kNumModules> order { kPitch, kPunch, kComp, kSat, kSub, kBite, kAir, kClip, kVerb };
 
-    EngineParams() { slot[kSub].on = false; slot[kBite].on = false; slot[kVerb].on = false; slot[kVerb].mix = 0.3f; }
+    EngineParams()
+    {
+        slot[kSub].on = false; slot[kBite].on = false; slot[kVerb].on = false; slot[kVerb].mix = 0.3f;
+        slot[kPitch].on = false;
+    }
 };
 
 /** INTENSITY: one knob that scales how hard every module works. 1 = as set, 0 = barely, 2 = twice as hard. */
@@ -66,6 +74,8 @@ inline void applyIntensity (EngineParams& p, float k) noexcept
     p.air.amount = c01 (p.air.amount * k);
     p.bite.amount = c01 (p.bite.amount * k);
     p.slot[kVerb].mix = c01 (p.slot[kVerb].mix * k);
+    p.comp.lift = c01 (p.comp.lift * k);
+    p.pitch.drift = c01 (p.pitch.drift * k);
     p.master.density = c01 (p.master.density * k);
 }
 
@@ -125,12 +135,23 @@ inline int indexFromOrder (const std::array<int, kNumModules>& order) noexcept
     return i < 0 ? defaultOrderIndex() : i;
 }
 
-/** HITT 0.1 and 0.2 had six modules (order 0..719). Their order is kept, with BITE placed before AIR and VERB at the end. */
+/** HITT 0.3 had eight modules (order 0..40319). Their order is kept, with PITCH placed first. */
+inline int migrateOrderFrom8 (int oldIndex) noexcept
+{
+    const auto o8 = PermutationCode<8>::decode (oldIndex);
+    std::array<int, kNumModules> o {};
+    o[0] = kPitch;
+    for (int i = 0; i < 8; ++i) o[(size_t) i + 1] = o8[(size_t) i];
+    return indexFromOrder (o);
+}
+
+/** HITT 0.1 and 0.2 had six modules (order 0..719). Their order is kept, with PITCH first, BITE before AIR and VERB at the end. */
 inline int migrateOrderFrom6 (int oldIndex) noexcept
 {
     const auto o6 = PermutationCode<6>::decode (oldIndex);
     std::array<int, kNumModules> o {};
     int j = 0;
+    o[(size_t) j++] = kPitch;
     for (int m : o6)
     {
         if (m == kAir) o[(size_t) j++] = kBite;

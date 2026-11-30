@@ -4,7 +4,7 @@ name: Build HITT
 # and macOS minutes count ten times (Windows twice). So:
 #   - every push to main runs only the quick Linux build and tests;
 #   - the Mac and Windows installers are built when you press "Run workflow" on the Actions tab,
-#     or when you push a version tag such as v0.3.0, which also makes a GitHub Release with both installers.
+#     or when you push a version tag such as v0.4.0, which also makes a GitHub Release with both installers.
 on:
   push:
     branches: [ main ]

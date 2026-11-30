@@ -51,7 +51,7 @@ int main (int argc, char** argv)
         auto& params = inst->getParameters();
         if (sr == 44100.0)
         {
-            CHECK (params.size() >= 82, "%d parameters exposed to the host", params.size());
+            CHECK (params.size() >= 106, "%d parameters exposed to the host", params.size());
             int automatable = 0;
             for (auto* p : params) automatable += p->isAutomatable() ? 1 : 0;
             std::printf ("  %d automatable in Live\n", automatable);
@@ -129,7 +129,7 @@ int main (int argc, char** argv)
             // editor opens and closes
             std::unique_ptr<juce::AudioProcessorEditor> ed (inst->createEditorIfNeeded());
             CHECK (ed != nullptr && ed->getWidth() > 300, "editor opens (%d x %d)", ed ? ed->getWidth() : 0, ed ? ed->getHeight() : 0);
-            if (ed) { ed->setSize (800, 573); pump (300); ed.reset(); }
+            if (ed) { ed->setSize (800, 621); pump (300); ed.reset(); }
             inst->releaseResources();
         }
         inst.reset();

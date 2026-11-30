@@ -14,6 +14,8 @@ static juce::String formatValue (const ParamDef& d, float v)
     if (d.unit == "dB") return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB";
     if (d.unit == "ms") return v >= 1000.0f ? juce::String (v / 1000.0f, 2) + " s" : juce::String (juce::roundToInt (v)) + " ms";
     if (d.unit == "Hz") return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+    if (d.unit == "st") { const int st = juce::roundToInt (v); return (st > 0 ? "+" : "") + juce::String (st) + " st"; }
+    if (d.unit == "ct") { const int ct = juce::roundToInt (v); return (ct > 0 ? "+" : "") + juce::String (ct) + " ct"; }
     return juce::String (v, 2);
 }
 
@@ -27,7 +29,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout HittAudioProcessor::createLa
         {
             case ParamDef::Float:
             {
-                juce::NormalisableRange<float> range (d.min, d.max);
+                juce::NormalisableRange<float> range (d.min, d.max, d.step);
                 if (d.centre > 0.0f) range.setSkewForCentre (d.centre);
                 auto def = d;
                 layout.add (std::make_unique<juce::AudioParameterFloat> (id, d.name, range, d.def,
@@ -63,7 +65,10 @@ HittAudioProcessor::HittAudioProcessor()
 {
     for (const auto& d : paramDefs())
     {
+        paramIndex[d.id] = (int) rangedParams.size();
+        rangedParams.push_back (apvts.getParameter (d.id));
         paramMap[d.id] = apvts.getRawParameterValue (d.id);
+        rawByIndex.push_back (paramMap[d.id]);
         apvts.getParameter (d.id)->addListener (this);
     }
     {
@@ -96,6 +101,7 @@ void HittAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     currentRate = sampleRate;
     currentBlock = std::max (32, samplesPerBlock);
     engine.prepare (sampleRate, currentBlock, std::max (1, getTotalNumOutputChannels()));
+    groove.prepare (sampleRate);
     const bool lp = p ("quality")->load() > 0.5f;
     lastLinear = lp;
     setLatencySamples (engine.getLatencySamples (lp));
@@ -105,10 +111,24 @@ void HittAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     calBuffer.clear();
 }
 
-EngineParams HittAudioProcessor::readParams() const
+EngineParams HittAudioProcessor::readParams (const MoveOffsets* moved) const
 {
     EngineParams e;
-    auto v = [this] (const std::string& id) { return p (id)->load(); };
+    auto v = [this, moved] (const std::string& id)
+    {
+        float raw = p (id)->load();
+        if (moved != nullptr && moved->count > 0)
+        {
+            const int idx = paramIndex.at (id);
+            for (int k = 0; k < moved->count; ++k)
+                if (moved->param[(size_t) k] == idx)
+                {
+                    auto* rp = rangedParams[(size_t) idx];
+                    raw = rp->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, rp->convertTo0to1 (raw) + moved->offset[(size_t) k]));
+                }
+        }
+        return raw;
+    };
     for (int m = 0; m < kNumModules; ++m)
     {
         auto& s = e.slot[(size_t) m];
@@ -116,9 +136,11 @@ EngineParams HittAudioProcessor::readParams() const
         s.inputDb = v (pid (m, "in"));
         s.mix = v (pid (m, "mix")) * 0.01f;
         s.mode = (int) std::lround (v (pid (m, "mode")));
+        s.focus = v (pid (m, "zone")) * 0.01f;
     }
     e.punch = { v ("punch_weight") * 0.01f, v ("punch_bite") * 0.01f, v ("punch_bloom") * 0.01f, v ("punch_ring") * 0.01f };
-    e.comp  = { v ("comp_squeeze") * 0.01f, v ("comp_speed") * 0.01f, v ("comp_breathe") * 0.01f, v ("comp_tilt") * 0.01f };
+    e.comp  = { v ("comp_squeeze") * 0.01f, v ("comp_speed") * 0.01f, v ("comp_breathe") * 0.01f, v ("comp_tilt") * 0.01f,
+                v ("comp_lift") * 0.01f };
     e.sat   = { v ("sat_edge") * 0.01f, v ("sat_warmth") * 0.01f, v ("sat_guard") * 0.01f, v ("sat_age") * 0.01f, v ("sat_flutter") * 0.01f };
     e.sub   = { v ("sub_tune"), v ("sub_decay"), v ("sub_color") * 0.01f, v ("sub_lowcut"), v ("sub_duck") * 0.01f, v ("sub_level"), v ("sub_sens") * 0.01f };
     e.air   = { v ("air_amount") * 0.01f, v ("air_focus"), v ("air_smooth") * 0.01f, v ("air_width") * 0.01f };
@@ -126,7 +148,12 @@ EngineParams HittAudioProcessor::readParams() const
     e.bite  = { v ("bite_amount") * 0.01f, v ("bite_length"), v ("bite_tone") * 0.01f, v ("bite_trigger"), v ("bite_width") * 0.01f };
     e.verb  = { v ("verb_size") * 0.01f, v ("verb_decay") * 0.001f, v ("verb_predelay"), v ("verb_tone") * 0.01f, v ("verb_duck") * 0.01f,
                 v ("verb_width") * 0.01f };
-    e.master = { v ("master_mix") * 0.01f, v ("master_density") * 0.01f, v ("eq_locut"), v ("eq_low"), v ("eq_high"), v ("eq_hicut") };
+    e.pitch = { v ("pitch_semis"), v ("pitch_fine"), v ("pitch_body") * 0.01f, v ("pitch_drift") * 0.01f, v ("pitch_glide") };
+    {
+        const int st = (int) std::lround (v ("master_stack"));
+        e.master = { v ("master_mix") * 0.01f, v ("master_density") * 0.01f, v ("eq_locut"), v ("eq_low"), v ("eq_high"), v ("eq_hicut"),
+                     st >= 2 ? 4 : (st == 1 ? 2 : 1) };
+    }
     e.inputDb = v ("in_gain");
     e.outputDb = v ("out_gain");
     e.linearPhase = v ("quality") > 0.5f;
@@ -166,7 +193,9 @@ void HittAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         }
     }
 
-    const auto params = readParams();
+    MoveOffsets moved;
+    updateMoveSources (buffer, moved);
+    const auto params = readParams (&moved);
     if (params.linearPhase != lastLinear.load())
     {
         lastLinear = params.linearPhase;
@@ -232,15 +261,16 @@ void HittAudioProcessor::runMagic()
 HittAudioProcessor::Values HittAudioProcessor::captureValues() const
 {
     Values v;
-    v.reserve (paramDefs().size());
+    v.reserve (paramDefs().size() + 3 * maxMoves);
     for (const auto& d : paramDefs()) v.push_back (p (d.id)->load());
+    for (const auto& m : moves) { v.push_back ((float) m.param); v.push_back ((float) m.source); v.push_back (m.depth); }
     return v;
 }
 
 void HittAudioProcessor::applyValues (const Values& v, bool respectLocks, bool keepLevels)
 {
     const auto& defs = paramDefs();
-    if (v.size() != defs.size()) return;
+    if (v.size() != defs.size() && v.size() != defs.size() + 3 * maxMoves) return;
     applyingBulk = true;
     for (size_t i = 0; i < defs.size(); ++i)
     {
@@ -252,6 +282,41 @@ void HittAudioProcessor::applyValues (const Values& v, bool respectLocks, bool k
         if (std::abs (p (d.id)->load() - v[i]) > 1.0e-6f) setParamPlain (d.id, v[i]);
     }
     applyingBulk = false;
+    if (v.size() > defs.size())
+    {
+        std::vector<MoveAssign> incoming;
+        for (int k = 0; k < maxMoves; ++k)
+        {
+            const size_t o = defs.size() + 3 * (size_t) k;
+            MoveAssign a { (int) std::lround (v[o]), (int) std::lround (v[o + 1]), v[o + 2] };
+            if (a.param >= 0 && a.param < (int) defs.size()) incoming.push_back (a);
+        }
+        applyMoves (incoming, respectLocks);
+    }
+}
+
+void HittAudioProcessor::applyMoves (const std::vector<MoveAssign>& incoming, bool respectLocks)
+{
+    // a locked module keeps its own movement; everything else takes the incoming movement
+    auto lockedParam = [this, respectLocks] (int idx)
+    {
+        if (! respectLocks || idx < 0) return false;
+        const int m = paramDefs()[(size_t) idx].module;
+        return m >= 0 && isLocked (m);
+    };
+    std::array<MoveAssign, maxMoves> next {};
+    int k = 0;
+    for (const auto& m : moves) if (m.param >= 0 && lockedParam (m.param) && k < maxMoves) next[(size_t) k++] = m;
+    for (const auto& m : incoming)
+    {
+        if (k >= maxMoves || lockedParam (m.param)) continue;
+        bool dup = false;
+        for (int j = 0; j < k; ++j) dup = dup || next[(size_t) j].param == m.param;
+        if (! dup) next[(size_t) k++] = m;
+    }
+    if (next == moves) return;
+    moves = next;
+    publishMoves();
 }
 
 void HittAudioProcessor::applyPresetValues (const std::vector<std::pair<std::string, float>>& values, bool respectLocks)
@@ -342,15 +407,28 @@ void HittAudioProcessor::loadPreset (int index)
     const auto& pr = presets[(size_t) index];
     const auto before = captureValues();
     const auto beforeName = getPresetName();
+    std::vector<MoveAssign> presetMoves;
     if (pr.factoryIndex >= 0)
         applyPresetValues (factoryPresets()[(size_t) pr.factoryIndex].values, true);
     else if (auto xml = juce::XmlDocument::parse (pr.file))
     {
+        const bool from03 = xml->getStringAttribute ("version").startsWith ("0.3");
         std::vector<std::pair<std::string, float>> vals;
         for (auto* e : xml->getChildWithTagNameIterator ("PARAM"))
-            vals.emplace_back (e->getStringAttribute ("id").toStdString(), (float) e->getDoubleAttribute ("value"));
+        {
+            const auto id = e->getStringAttribute ("id").toStdString();
+            float val = (float) e->getDoubleAttribute ("value");
+            if (id == "order" && from03) val = (float) migrateOrderFrom8 ((int) std::lround (val));
+            vals.emplace_back (id, val);
+        }
         applyPresetValues (vals, true);
+        for (auto* e : xml->getChildWithTagNameIterator ("MOVE"))
+        {
+            const auto a = moveFromString (e->getStringAttribute ("assign"));
+            if (a.param >= 0) presetMoves.push_back (a);
+        }
     }
+    applyMoves (presetMoves, true);
     apvts.state.setProperty ("presetName", pr.name, nullptr);
     pushUndo (before, beforeName);
 }
@@ -371,6 +449,8 @@ juce::String HittAudioProcessor::saveUserPreset (const juce::String& rawName)
         e->setAttribute ("id", juce::String (d.id));
         e->setAttribute ("value", (double) p (d.id)->load());
     }
+    for (const auto& m : moves)
+        if (m.param >= 0) xml.createNewChildElement ("MOVE")->setAttribute ("assign", juce::String (moveToString (m)));
     const auto file = folder.getChildFile (juce::File::createLegalFileName (name) + ".hittpreset");
     if (! xml.writeTo (file)) return "Couldn't write " + file.getFullPathName();
     refreshUserPresets();
@@ -387,6 +467,7 @@ void HittAudioProcessor::rollPreset()
     int pick = 1 + magicRandom.nextInt ((int) f.size() - 1);
     if (juce::String (f[(size_t) pick].name) == getPresetName()) pick = 1 + (pick % ((int) f.size() - 1));
     applyPresetValues (f[(size_t) pick].values, true);
+    applyMoves ({}, true);
     applyingBulk = true;
     for (const auto& d : paramDefs())
     {
@@ -451,6 +532,16 @@ static void storeSnapshot (juce::ValueTree t, int slot, const std::vector<float>
     for (size_t i = 0; i < defs.size(); ++i)
         if (defs[i].id != "quality") t.setProperty (juce::Identifier (defs[i].id), v[i], nullptr);
     t.setProperty ("presetName", presetName, nullptr);
+    if (v.size() >= defs.size() + 3 * HittAudioProcessor::maxMoves)
+        for (int k = 0; k < HittAudioProcessor::maxMoves; ++k)
+        {
+            const size_t o = defs.size() + 3 * (size_t) k;
+            const int idx = (int) std::lround (v[o]);
+            juce::String txt;
+            if (idx >= 0 && idx < (int) defs.size())
+                txt = juce::String (defs[(size_t) idx].id) + "|" + juce::String ((int) std::lround (v[o + 1])) + "|" + juce::String (v[o + 2], 4);
+            t.setProperty (juce::Identifier ("mv" + juce::String (k)), txt, nullptr);
+        }
 }
 
 void HittAudioProcessor::selectSnapshot (int i)
@@ -468,6 +559,13 @@ void HittAudioProcessor::selectSnapshot (int i)
     const auto& defs = paramDefs();
     for (size_t k = 0; k < defs.size(); ++k)
         if (t.hasProperty (juce::Identifier (defs[k].id))) v[k] = (float) t.getProperty (juce::Identifier (defs[k].id));
+    if (t.hasProperty ("mv0"))
+        for (int k = 0; k < maxMoves; ++k)
+        {
+            const auto a = moveFromString (t.getProperty (juce::Identifier ("mv" + juce::String (k))).toString());
+            const size_t o = defs.size() + 3 * (size_t) k;
+            v[o] = (float) a.param; v[o + 1] = (float) a.source; v[o + 2] = a.depth;
+        }
     applyValues (v, false, false);
     apvts.state.setProperty ("presetName", t.getProperty ("presetName", getPresetName()), nullptr);
     pushUndo (now, nowName);
@@ -477,6 +575,179 @@ void HittAudioProcessor::copySnapshotTo (int i)
 {
     i = juce::jlimit (0, 3, i);
     storeSnapshot (snapshotTree (i, true), i, captureValues(), getPresetName());
+}
+
+//==============================================================================
+// MOVE: GROOVE follows your drums, the LFO follows the song's tempo. Each one can move up to eight knobs.
+bool HittAudioProcessor::canBeMoved (const std::string& id)
+{
+    for (const auto& d : paramDefs())
+        if (d.id == id) return d.kind == ParamDef::Float;
+    return false;
+}
+
+int HittAudioProcessor::findMove (const std::string& id) const
+{
+    const auto it = paramIndex.find (id);
+    if (it == paramIndex.end()) return -1;
+    for (int k = 0; k < maxMoves; ++k) if (moves[(size_t) k].param == it->second) return k;
+    return -1;
+}
+
+int HittAudioProcessor::countMoves() const
+{
+    int n = 0;
+    for (const auto& m : moves) if (m.param >= 0) ++n;
+    return n;
+}
+
+juce::String HittAudioProcessor::assignMove (const std::string& id, int source)
+{
+    if (! canBeMoved (id)) return "That control can't be moved.";
+    int k = findMove (id);
+    if (k < 0)
+        for (int j = 0; j < maxMoves; ++j) if (moves[(size_t) j].param < 0) { k = j; break; }
+    if (k < 0) return "MOVE already drives " + juce::String (maxMoves) + " knobs. Right-click one of them to take it off first.";
+    const auto before = captureValues();
+    moves[(size_t) k] = { paramIndex.at (id), source, source == moveLfo ? 0.25f : 0.35f };
+    publishMoves();
+    pushUndo (before);
+    return {};
+}
+
+void HittAudioProcessor::setMoveDepth (const std::string& id, float depth)
+{
+    const int k = findMove (id);
+    if (k < 0) return;
+    const auto before = captureValues();
+    moves[(size_t) k].depth = juce::jlimit (-1.0f, 1.0f, depth);
+    publishMoves();
+    pushUndo (before);
+}
+
+void HittAudioProcessor::removeMove (const std::string& id)
+{
+    const int k = findMove (id);
+    if (k < 0) return;
+    const auto before = captureValues();
+    moves[(size_t) k] = {};
+    publishMoves();
+    pushUndo (before);
+}
+
+void HittAudioProcessor::clearMoves()
+{
+    const auto before = captureValues();
+    moves.fill ({});
+    publishMoves();
+    pushUndo (before);
+}
+
+std::string HittAudioProcessor::moveToString (const MoveAssign& a)
+{
+    if (a.param < 0) return {};
+    return paramDefs()[(size_t) a.param].id + "|" + std::to_string (a.source) + "|" + juce::String (a.depth, 4).toStdString();
+}
+
+HittAudioProcessor::MoveAssign HittAudioProcessor::moveFromString (const juce::String& str)
+{
+    MoveAssign a;
+    juce::StringArray t; t.addTokens (str, "|", "");
+    if (t.size() != 3) return a;
+    const auto id = t[0].toStdString();
+    const auto& defs = paramDefs();
+    for (size_t i = 0; i < defs.size(); ++i)
+        if (defs[i].id == id && defs[i].kind == ParamDef::Float)
+            a = { (int) i, juce::jlimit (0, 1, t[1].getIntValue()), juce::jlimit (-1.0f, 1.0f, t[2].getFloatValue()) };
+    return a;
+}
+
+void HittAudioProcessor::publishMoves()
+{
+    // the audio thread reads moveRt: switch a slot off, change it, then switch it back on
+    for (int k = 0; k < maxMoves; ++k)
+    {
+        const auto& m = moves[(size_t) k];
+        auto& rt = moveRt[(size_t) k];
+        rt.param.store (-1);
+        rt.source.store (m.source);
+        rt.depth.store (m.depth);
+        rt.param.store (m.param);
+    }
+    auto tree = apvts.state.getChildWithName ("MOVE");
+    if (! tree.isValid()) { tree = juce::ValueTree ("MOVE"); apvts.state.appendChild (tree, nullptr); }
+    tree.removeAllProperties (nullptr);
+    for (int k = 0; k < maxMoves; ++k)
+        if (moves[(size_t) k].param >= 0)
+            tree.setProperty (juce::Identifier ("m" + juce::String (k)), juce::String (moveToString (moves[(size_t) k])), nullptr);
+}
+
+void HittAudioProcessor::loadMovesFromState()
+{
+    moves.fill ({});
+    const auto tree = apvts.state.getChildWithName ("MOVE");
+    if (tree.isValid())
+        for (int k = 0; k < maxMoves; ++k)
+            moves[(size_t) k] = moveFromString (tree.getProperty (juce::Identifier ("m" + juce::String (k))).toString());
+    publishMoves();
+}
+
+void HittAudioProcessor::updateMoveSources (const juce::AudioBuffer<float>& input, MoveOffsets& out)
+{
+    const int n = input.getNumSamples();
+    const int numCh = std::min (2, input.getNumChannels());
+    const float* ptrs[2] = { input.getReadPointer (0), input.getReadPointer (std::min (1, numCh - 1)) };
+    const float g = groove.process (ptrs, numCh, n, p ("move_groove_smooth")->load() * 0.01f);
+    grooveNow.store (g);
+
+    // the LFO: locked to the song position while Live plays, free-running at the song tempo otherwise
+    static constexpr double beatsPer[] = { 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0 };
+    const int rate = juce::jlimit (0, 7, (int) std::lround (p ("move_lfo_rate")->load()));
+    double beats = beatsPer[rate];
+    double bpm = 120.0;
+    bool synced = false;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            if (auto b = pos->getBpm()) bpm = *b;
+            if (rate >= 5)
+                if (auto ts = pos->getTimeSignature()) beats = beats / 4.0 * ts->numerator * 4.0 / std::max (1, ts->denominator);
+            if (pos->getIsPlaying())
+                if (auto ppq = pos->getPpqPosition()) { lfoPhase = *ppq / beats; synced = true; }
+        }
+    if (! synced) lfoPhase += (double) n / currentRate * bpm / 60.0 / beats;
+    lfoPhase -= std::floor (lfoPhase);
+    const float ph = (float) lfoPhase;
+    float lfo = 0.0f;
+    switch (juce::jlimit (0, 5, (int) std::lround (p ("move_lfo_shape")->load())))
+    {
+        case 0: lfo = std::sin (hitt::kTwoPi * ph); break;
+        case 1: lfo = ph < 0.5f ? 4.0f * ph - 1.0f : 3.0f - 4.0f * ph; break;
+        case 2: lfo = 2.0f * ph - 1.0f; break;
+        case 3: lfo = 1.0f - 2.0f * ph; break;
+        case 4: lfo = ph < 0.5f ? 1.0f : -1.0f; break;
+        default:
+            if (ph < lfoLastPhase) lfoRandomTarget = lfoRng.nextFloat() * 2.0f - 1.0f;
+            lfoRandom += (lfoRandomTarget - lfoRandom) * 0.5f;
+            lfo = lfoRandom;
+            break;
+    }
+    lfoLastPhase = ph;
+    lfoNow.store (lfo);
+
+    out.count = 0;
+    for (int k = 0; k < maxMoves; ++k)
+    {
+        auto& rt = moveRt[(size_t) k];
+        const int idx = rt.param.load();
+        if (idx < 0 || idx >= (int) rangedParams.size()) continue;
+        const float off = rt.depth.load() * (rt.source.load() == moveLfo ? lfo : g);
+        out.param[(size_t) out.count] = idx;
+        out.offset[(size_t) out.count] = off;
+        ++out.count;
+        auto* rp = rangedParams[(size_t) idx];
+        moveNow[(size_t) k].store (juce::jlimit (0.0f, 1.0f, rp->convertTo0to1 (rawByIndex[(size_t) idx]->load()) + off));
+    }
 }
 
 //==============================================================================
@@ -625,15 +896,21 @@ void HittAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto tree = juce::ValueTree::fromXml (*xml);
-            // sessions saved by HITT 0.1 and 0.2 had six modules: keep their order, add BITE and VERB
+            // sessions saved by HITT 0.1 and 0.2 had six modules, 0.3 had eight: keep their order, add the new modules
             const auto ver = tree.getProperty ("pluginVersion", "0.2.0").toString();
-            if (ver.startsWith ("0.1") || ver.startsWith ("0.2"))
+            const bool from6 = ver.startsWith ("0.1") || ver.startsWith ("0.2"), from8 = ver.startsWith ("0.3");
+            if (from6 || from8)
             {
+                auto migrate = [from6] (int idx) { return from6 ? migrateOrderFrom6 (idx) : migrateOrderFrom8 (idx); };
                 auto order = tree.getChildWithProperty ("id", "order");
-                if (order.isValid()) order.setProperty ("value", migrateOrderFrom6 ((int) order.getProperty ("value", 0)), nullptr);
+                if (order.isValid()) order.setProperty ("value", migrate ((int) order.getProperty ("value", 0)), nullptr);
+                auto snaps = tree.getChildWithName ("SNAPSHOTS");
+                for (auto c : snaps)
+                    if (c.hasProperty ("order")) c.setProperty ("order", migrate ((int) c.getProperty ("order")), nullptr);
             }
             apvts.replaceState (tree);
             undoStack.clear(); redoStack.clear();
+            loadMovesFromState();
             const auto sample = apvts.state.getProperty ("biteSample").toString();
             const juce::ScopedLock sl (sampleLock);
             pendingSamplePath = sample;

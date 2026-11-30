@@ -20,6 +20,10 @@ void ModuleSlot::prepare (double sampleRate, int maxBlock, int numChannels)
     inSm.prepare (sampleRate, 20.0f);
     mixSm.prepare (sampleRate, 20.0f);
     onSm.prepare (sampleRate, 8.0f);
+    focusSm.prepare (sampleRate, 30.0f);
+    hitFast.setTimes (0.2f, 25.0f, sampleRate);
+    hitSlow.setTimes (12.0f, 220.0f, sampleRate);
+    hitRel = timeToCoeff (70.0f, sampleRate);
     reset();
 }
 
@@ -36,7 +40,8 @@ void ModuleSlot::reset()
     module->reset();
     dryDelay.reset();
     dryDelay.setDelay (module->latency());
-    inSm.reset (1.0f); mixSm.reset (1.0f); onSm.reset (1.0f);
+    inSm.reset (1.0f); mixSm.reset (1.0f); onSm.reset (1.0f); focusSm.reset (0.0f);
+    hitFast.reset(); hitSlow.reset(); hitHold = 0.0f;
     needsReset = false;
     snap = true;
     activityState = 0.0f;
@@ -49,7 +54,8 @@ void ModuleSlot::process (float* const* ch, int numCh, int n, const EngineParams
     onSm.setTarget (sp.on ? 1.0f : 0.0f);
     inSm.setTarget (dbToGain (sp.inputDb));
     mixSm.setTarget (clampf (sp.mix, 0.0f, 1.0f));
-    if (snap) { onSm.reset (onSm.target); inSm.reset (inSm.target); mixSm.reset (mixSm.target); snap = false; }
+    focusSm.setTarget (clampf (sp.focus, -1.0f, 1.0f));
+    if (snap) { onSm.reset (onSm.target); inSm.reset (inSm.target); mixSm.reset (mixSm.target); focusSm.reset (focusSm.target); snap = false; }
 
     // keep the delayed dry path fed every block, even while bypassed
     for (int c = 0; c < numCh; ++c)
@@ -79,6 +85,32 @@ void ModuleSlot::process (float* const* ch, int numCh, int n, const EngineParams
     {
         gainArr[(size_t) i] = inSm.next();
         mixArr[(size_t) i] = mixSm.next() * onSm.next();
+    }
+
+    // FOCUS: weight the module towards the hits (attack) or the tails (what rings on between hits)
+    if (std::abs (focusSm.target) > 1.0e-3f || std::abs (focusSm.value) > 1.0e-3f)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            float a = 0.0f;
+            for (int c = 0; c < numCh; ++c) a = std::max (a, std::abs (dry.getSample (c, i)));
+            const float f = hitFast.process (a), s = hitSlow.process (a);
+            const float raw = s > 1.0e-6f ? clampf ((gainToDb (f) - gainToDb (s)) / 5.0f, 0.0f, 1.0f) : 0.0f;
+            hitHold = raw > hitHold ? raw : raw + hitRel * (hitHold - raw);
+            const float fo = focusSm.next();
+            const float w = fo < 0.0f ? 1.0f + fo * (1.0f - hitHold) : 1.0f - fo * hitHold;
+            mixArr[(size_t) i] *= w;
+        }
+    }
+    else
+    {
+        // keep the detector warm so a FOCUS move does not start cold
+        for (int i = 0; i < n; ++i)
+        {
+            float a = 0.0f;
+            for (int c = 0; c < numCh; ++c) a = std::max (a, std::abs (dry.getSample (c, i)));
+            hitFast.process (a); hitSlow.process (a);
+        }
     }
 
     if (inputMode == InputMode::detector)
@@ -123,6 +155,7 @@ Engine::Engine()
     slots[kClip]  = std::make_unique<ModuleSlot> (std::make_unique<ClipModule>(),  IM::push);
     slots[kBite]  = std::make_unique<ModuleSlot> (std::make_unique<BiteModule>(),  IM::detector);
     slots[kVerb]  = std::make_unique<ModuleSlot> (std::make_unique<VerbModule>(),  IM::drive);
+    slots[kPitch] = std::make_unique<ModuleSlot> (std::make_unique<PitchModule>(), IM::drive);
 }
 
 void Engine::prepare (double sampleRate, int maximumBlock, int numChannels)
@@ -299,7 +332,7 @@ void MasterStage::prepare (double sampleRate)
     sr = sampleRate;
     density.prepare (sr, 30.0f);
     limRel = timeToCoeff (80.0f, sr);
-    last = { -1, -1, -1, -99, -99, -1 };
+    last = { -1, -1, -1, -99, -99, -1, 1 };
     reset();
 }
 
@@ -307,7 +340,7 @@ void MasterStage::reset()
 {
     for (auto* b : { &loCut, &lowShelf, &highShelf, &hiCut }) b->reset();
     density.reset (density.target);
-    limEnv = 0.0f;
+    limEnv.fill (0.0f);
     densityGrDb.store (0.0f);
 }
 
@@ -338,25 +371,35 @@ void MasterStage::process (float* const* ch, int numCh, int n, const MasterParam
     // DENSITY: drive into a soft saturator, then a fast limiter, for weight and loudness
     density.setTarget (clampf (p.density, 0.0f, 1.0f));
     if (density.target < 1.0e-4f && density.value < 1.0e-4f) { density.reset (0.0f); densityGrDb.store (0.0f); return; }
+    // 1x, 2x or 4x: the same stage run again on its own output, each pass a little gentler
+    const int stages = p.stack >= 4 ? 4 : (p.stack >= 2 ? 2 : 1);
+    const float stageScale = stages == 1 ? 1.0f : (stages == 2 ? 0.9f : 0.65f);
     float maxGr = 0.0f;
     const float ceiling = 0.97f;
     for (int i = 0; i < n; ++i)
     {
         const float d = density.next();
-        const float drive = dbToGain (10.0f * d), comp = dbToGain (-5.5f * d);
-        float pk = 0.0f;
-        float y[2] {};
-        for (int c = 0; c < numCh; ++c)
+        const float drive = dbToGain (10.0f * d * stageScale), comp = dbToGain (-5.5f * d * stageScale);
+        const float amt = d * std::min (1.0f, d * 4.0f);
+        float sampleGr = 0.0f;
+        for (int st = 0; st < stages; ++st)
         {
-            const float x = ch[c][i];
-            const float s = std::tanh (x * drive * 0.8f) * 1.25f * comp;
-            y[c] = x + d * (s - x) * std::min (1.0f, d * 4.0f);
-            pk = std::max (pk, std::abs (y[c]));
+            float pk = 0.0f;
+            float y[2] {};
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float x = ch[c][i];
+                const float s = std::tanh (x * drive * 0.8f) * 1.25f * comp;
+                y[c] = x + amt * (s - x);
+                pk = std::max (pk, std::abs (y[c]));
+            }
+            auto& env = limEnv[(size_t) st];
+            env = pk > env ? pk : pk + limRel * (env - pk);
+            const float g = env > ceiling ? ceiling / env : 1.0f;
+            sampleGr += -gainToDb (g);
+            for (int c = 0; c < numCh; ++c) ch[c][i] = kneeClip (y[c] * g / ceiling, 0.05f) * ceiling;
         }
-        limEnv = pk > limEnv ? pk : pk + limRel * (limEnv - pk);
-        const float g = limEnv > ceiling ? ceiling / limEnv : 1.0f;
-        maxGr = std::max (maxGr, -gainToDb (g));
-        for (int c = 0; c < numCh; ++c) ch[c][i] = kneeClip (y[c] * g / ceiling, 0.05f) * ceiling;
+        maxGr = std::max (maxGr, sampleGr);
     }
     densityGrDb.store (maxGr);
 }

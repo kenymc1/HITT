@@ -1,6 +1,7 @@
 // HITT - DSP unit tests. Run: ./HittDspTests  (exit code 0 = all passed)
 #include "dsp/Engine.h"
 #include "Magic.h"
+#include "Presets.h"
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
@@ -125,12 +126,15 @@ int main()
         bool ok = true;
         for (int i = 0; i < kNumOrders; ++i) if (indexFromOrder (orderFromIndex (i)) != i) ok = false;
         CHECK (ok, "order index round trip (%d orders)", kNumOrders);
-        CHECK (orderFromIndex (0) == (std::array<int, kNumModules> { 0, 1, 2, 3, 4, 5, 6, 7 }), "index 0 is the identity");
+        CHECK (orderFromIndex (0) == (std::array<int, kNumModules> { 0, 1, 2, 3, 4, 5, 6, 7, 8 }), "index 0 is the identity");
         CHECK (orderFromIndex (defaultOrderIndex()) == EngineParams().order, "default order decodes");
         // 0.2 sessions: the old order is kept, BITE goes before AIR, VERB at the end
-        CHECK (orderFromIndex (migrateOrderFrom6 (0)) == EngineParams().order, "0.2 default order migrates to the 0.3 default");
+        CHECK (orderFromIndex (migrateOrderFrom6 (0)) == EngineParams().order, "0.2 default order migrates to the 0.4 default");
         const auto m = migrateOrderFrom6 (PermutationCode<6>::encode ({ kClip, kAir, kSat, kSub, kComp, kPunch }));
-        CHECK (orderFromIndex (m) == (std::array<int, kNumModules> { kClip, kBite, kAir, kSat, kSub, kComp, kPunch, kVerb }), "0.2 custom order migrates");
+        CHECK (orderFromIndex (m) == (std::array<int, kNumModules> { kPitch, kClip, kBite, kAir, kSat, kSub, kComp, kPunch, kVerb }), "0.2 custom order migrates");
+        // 0.3 sessions: the 8-module order is kept and PITCH goes first
+        CHECK (orderFromIndex (migrateOrderFrom8 (PermutationCode<8>::encode ({ kVerb, kClip, kBite, kAir, kSat, kSub, kComp, kPunch })))
+                 == (std::array<int, kNumModules> { kPitch, kVerb, kClip, kBite, kAir, kSat, kSub, kComp, kPunch }), "0.3 custom order migrates");
         // INTENSITY at 100% changes nothing
         EngineParams a, b; applyIntensity (b, 1.0f);
         CHECK (a.comp.squeeze == b.comp.squeeze && a.sat.edge == b.sat.edge && a.sub.levelDb == b.sub.levelDb, "INTENSITY 100%% is neutral");
@@ -253,6 +257,7 @@ int main()
                 case kClip:  p.clip.ceilingDb = -9; break;
                 case kBite:  p.bite.amount = 0.8f; p.bite.triggerDb = -40; break;
                 case kVerb:  p.verb.decaySec = 2.0f; break;
+                case kPitch: p.pitch.semis = -5; break;
             }
             auto in = makeDrumLoop (kSR, 2.0f);
             auto out = in; render (e, out, p);
@@ -526,7 +531,7 @@ int main()
                 float mx = it->kind == ParamDef::Choice ? (float) it->choices.size() - 1 : it->kind == ParamDef::Bool ? 1.0f : it->max;
                 float mn = it->kind == ParamDef::Float || it->kind == ParamDef::Int ? it->min : 0.0f;
                 if (v < mn - 1e-3f || v > mx + 1e-3f) { inRange = false; std::printf ("  %s=%g out of range\n", id.c_str(), v); }
-                if (id == "order" && (orderFromIndex ((int) v)[6] != kClip || orderFromIndex ((int) v)[7] != kVerb)) inRange = false;
+                if (id == "order" && (orderFromIndex ((int) v)[kNumModules - 2] != kClip || orderFromIndex ((int) v)[kNumModules - 1] != kVerb)) inRange = false;
             }
         }
         std::printf ("MAGIC sets %zu parameters, %zu parameters total\n", count, defs.size());
@@ -542,6 +547,171 @@ int main()
             for (auto& [id, v] : generateMagic (fat, seed)) if (id == "sub_on") subFat += (int) v;
         }
         CHECK (subThin > subFat * 2, "MAGIC listens to the audio (sub on: thin %d vs bass-heavy %d)", subThin, subFat);
+    }
+
+    // 15b. every factory preset uses real parameters, inside their ranges
+    {
+        bool ok = true;
+        for (const auto& fp : factoryPresets())
+            for (const auto& [id, v] : fp.values)
+            {
+                auto it = std::find_if (paramDefs().begin(), paramDefs().end(), [&] (const ParamDef& d) { return d.id == id; });
+                if (it == paramDefs().end()) { ok = false; std::printf ("  %s: unknown id %s\n", fp.name, id.c_str()); continue; }
+                const float mx = it->kind == ParamDef::Choice ? (float) it->choices.size() - 1 : it->kind == ParamDef::Bool ? 1.0f : it->max;
+                const float mn = it->kind == ParamDef::Choice || it->kind == ParamDef::Bool ? 0.0f : it->min;
+                if (v < mn || v > mx) { ok = false; std::printf ("  %s: %s=%g out of range\n", fp.name, id.c_str(), v); }
+            }
+        CHECK (ok, "%zu factory presets use real parameters within range", factoryPresets().size());
+    }
+
+    // 16. 0.4: PITCH, FOCUS, COMP lift, SUB Growl, DENSITY stacking, GROOVE follower
+    {
+        const int hitEvery = 12000;   // 4 hits a second
+        auto makeHits = [&] (float freq, float decaySec, float seconds)
+        {
+            juce::AudioBuffer<float> b (2, (int) (kSR * seconds)); b.clear();
+            for (int start = 2400; start < b.getNumSamples(); start += hitEvery)
+                for (int i = 0; i < hitEvery && start + i < b.getNumSamples(); ++i)
+                {
+                    const float t = (float) i / (float) kSR;
+                    const float v = 0.5f * std::sin (kTwoPi * freq * t) * std::exp (-t / decaySec);
+                    b.setSample (0, start + i, v); b.setSample (1, start + i, v);
+                }
+            return b;
+        };
+        auto only = [] (int m) { auto p = neutral (false); for (auto& s : p.slot) s.on = false; p.slot[(size_t) m].on = true; return p; };
+
+        // PITCH moves the pitch, down and up
+        for (const float semis : { -12.0f, 7.0f })
+            for (int mode : { 0, 1, 2 })
+            {
+                Engine e; e.prepare (kSR, 512, 2);
+                auto p = only (kPitch); p.slot[kPitch].mode = mode; p.pitch.semis = semis;
+                auto in = makeHits (440.0f, 0.12f, 3.0f);
+                auto out = in; render (e, out, p);
+                const float target = 440.0f * std::exp2 (semis / 12.0f);
+                const float atTarget = bandDb (out, target, kSR) - bandDb (in, target, kSR);
+                const float atOld = bandDb (out, 440.0f, kSR) - bandDb (in, 440.0f, kSR);
+                std::printf ("  PITCH %+.0f st mode %d: %.0f Hz %+.1f dB, 440 Hz %+.1f dB\n", semis, mode, target, atTarget, atOld);
+                CHECK (allFinite (out), "PITCH output finite");
+                CHECK (atTarget > 15.0f && atOld < -6.0f, "PITCH %+.0f st (mode %d) lands on the new pitch", semis, mode);
+            }
+
+        // PITCH keeps each hit's attack on time (Zero Latency, tuning down)
+        {
+            Engine e; e.prepare (kSR, 512, 2);
+            auto p = only (kPitch); p.pitch.semis = -5;
+            auto in = makeHits (200.0f, 0.05f, 3.0f);
+            auto out = in; render (e, out, p);
+            int worst = 0, hitsSeen = 0;
+            for (int start = 2400 + hitEvery * 2; start < in.getNumSamples() - hitEvery; start += hitEvery)
+            {
+                int k = start - 200;
+                while (k < start + 2000 && std::abs (out.getSample (0, k)) < 0.1f) ++k;
+                worst = std::max (worst, std::abs (k - start)); ++hitsSeen;
+            }
+            std::printf ("  PITCH attack timing: worst %d samples over %d hits\n", worst, hitsSeen);
+            CHECK (worst <= 48, "PITCH keeps the attack within 1 ms (%d samples)", worst);
+            CHECK (e.getLatencySamples (false) == 0, "PITCH adds no latency in Zero Latency");
+        }
+
+        // FOCUS: SAT on the hits only, or the tails only
+        {
+            auto changeIn = [&] (float focus, bool hitPart)
+            {
+                Engine e; e.prepare (kSR, 512, 2);
+                auto p = only (kSat); p.slot[kSat].mode = 2; p.sat.edge = 0.9f; p.slot[kSat].inputDb = 12; p.slot[kSat].focus = focus;
+                auto in = makeHits (150.0f, 0.15f, 3.0f);
+                auto out = in; render (e, out, p);
+                double d = 0, r = 0;
+                for (int start = 2400 + hitEvery * 2; start < in.getNumSamples() - hitEvery; start += hitEvery)
+                {
+                    const int a = hitPart ? start : start + 4800, b = hitPart ? start + 480 : start + 9600;
+                    for (int i = a; i < b; ++i) { const double x = in.getSample (0, i), y = out.getSample (0, i); d += (y - x) * (y - x); r += x * x; }
+                }
+                return (float) (10.0 * std::log10 (d / r + 1e-20));
+            };
+            const float hH = changeIn (-1.0f, true), hT = changeIn (-1.0f, false);
+            const float tH = changeIn (1.0f, true), tT = changeIn (1.0f, false);
+            std::printf ("  FOCUS hits: hit %.1f dB tail %.1f dB | FOCUS tails: hit %.1f dB tail %.1f dB\n", hH, hT, tH, tT);
+            CHECK (hH > hT + 10.0f, "FOCUS -100%% works on the hits");
+            CHECK (tT > tH + 10.0f, "FOCUS +100%% works on the tails");
+        }
+
+        // COMP Upward lifts the quiet tails against the hits
+        for (int mode : { 4, 5 })
+        {
+            Engine e; e.prepare (kSR, 512, 2);
+            auto p = only (kComp); p.slot[kComp].mode = mode; p.comp.lift = 1.0f; p.comp.squeeze = 0.5f;
+            auto in = makeHits (180.0f, 0.06f, 4.0f);
+            in.applyGain (0.5f);
+            auto out = in; render (e, out, p);
+            auto seg = [&] (const juce::AudioBuffer<float>& b, int off, int len)
+            {
+                double s = 0; int c = 0;
+                for (int start = 2400 + hitEvery * 4; start < b.getNumSamples() - hitEvery; start += hitEvery)
+                    for (int i = start + off; i < start + off + len; ++i) { s += (double) b.getSample (0, i) * b.getSample (0, i); ++c; }
+                return (float) (10.0 * std::log10 (s / c + 1e-20));
+            };
+            const float inRatio = seg (in, 7200, 2400) - seg (in, 0, 960);
+            const float outRatio = seg (out, 7200, 2400) - seg (out, 0, 960);
+            std::printf ("  COMP %s: tail vs hit %.1f dB -> %.1f dB\n", mode == 4 ? "Upward" : "Up + Down", inRatio, outRatio);
+            CHECK (allFinite (out), "COMP upward output finite");
+            CHECK (outRatio > inRatio + 4.0f, "COMP %s lifts the tails", mode == 4 ? "Upward" : "Up + Down");
+        }
+
+        // SUB Growl adds harmonics on top of the sine
+        {
+            float h[2] {};
+            for (int g = 0; g < 2; ++g)
+            {
+                Engine e; e.prepare (kSR, 512, 2);
+                auto p = only (kSub); p.slot[kSub].mode = g ? 3 : 0; p.sub.levelDb = 0; p.sub.color = 0.15f;
+                const auto in = makeDrumLoop (kSR, 3.0f);
+                auto out = in; render (e, out, p);
+                CHECK (allFinite (out), "SUB output finite");
+                out.addFrom (0, 0, in, 0, 0, in.getNumSamples(), -1.0f); out.addFrom (1, 0, in, 1, 0, in.getNumSamples(), -1.0f); // the sub on its own
+                const float harm = gainToDb (std::sqrt (dbToGain (bandDb (out, 100.0f, kSR)) + dbToGain (bandDb (out, 150.0f, kSR))));
+                h[g] = 2.0f * harm - bandDb (out, 50.0f, kSR);
+            }
+            std::printf ("  SUB harmonics vs 50 Hz: clean %.1f dB, Growl %.1f dB\n", h[0], h[1]);
+            CHECK (h[1] > h[0] + 6.0f, "SUB Growl is richer than the clean sub");
+        }
+
+        // DENSITY 1x / 2x / 4x: more stages, denser and still under control
+        {
+            float crest[3] {}, pk[3] {};
+            const int stacks[3] { 1, 2, 4 };
+            for (int k = 0; k < 3; ++k)
+            {
+                Engine e; e.prepare (kSR, 512, 2);
+                auto p = neutral (false); for (auto& s : p.slot) s.on = false;
+                p.master.density = 0.7f; p.master.stack = stacks[k];
+                auto out = makeDrumLoop (kSR, 4.0f); out.applyGain (2.0f); render (e, out, p);
+                CHECK (allFinite (out), "DENSITY %dx output finite", stacks[k]);
+                pk[k] = peakDb (out, 48000); crest[k] = pk[k] - rmsDb (out, 48000);
+            }
+            std::printf ("  DENSITY crest factor: 1x %.1f dB, 2x %.1f dB, 4x %.1f dB (peaks %.1f %.1f %.1f dBFS)\n",
+                         crest[0], crest[1], crest[2], pk[0], pk[1], pk[2]);
+            CHECK (crest[1] < crest[0] - 0.3f && crest[2] < crest[1] - 0.3f, "each DENSITY stage makes the sound denser");
+            CHECK (pk[2] < 1.0f, "DENSITY 4x stays under control (%.1f dBFS)", pk[2]);
+        }
+
+        // GROOVE follower: high on the hits, low between them
+        {
+            GrooveFollower g; g.prepare (kSR);
+            auto in = makeHits (150.0f, 0.04f, 3.0f);
+            float onHit = 0, between = 1;
+            for (int s = 0; s < in.getNumSamples(); s += 256)
+            {
+                const float* ptrs[2] { in.getReadPointer (0, s), in.getReadPointer (1, s) };
+                const auto v = g.process (ptrs, 2, std::min (256, in.getNumSamples() - s), 0.2f);
+                const int pos = s % hitEvery;
+                if (s > kSR) { if (pos > 2400 && pos < 2400 + 512) onHit = std::max (onHit, v); if (pos > 2400 + 9000 && pos < 2400 + 9600) between = std::min (between, v); }
+            }
+            std::printf ("  GROOVE follower: %.2f on the hits, %.2f between them\n", onHit, between);
+            CHECK (onHit > 0.7f && between < 0.3f, "GROOVE follows the hits");
+        }
     }
 
     std::printf ("\n%d checks, %d failed\n", checks, failures);

@@ -1,8 +1,9 @@
 #pragma once
-// HITT - the processing engine: eight module slots in a user-defined order, then the MASTER stage.
+// HITT - the processing engine: nine module slots in a user-defined order, then the MASTER stage.
 // It has no dependency on the plugin wrapper, so it can be unit tested and
 // run offline (auto-calibration renders a copy of it on a background thread).
 #include "BiteVerb.h"
+#include "Pitch.h"
 #include <memory>
 #include <array>
 #include <atomic>
@@ -32,7 +33,9 @@ private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Lagrange3rd> dryDelay { 4096 };
     juce::AudioBuffer<float> dry;
     std::vector<float> gainArr, mixArr;
-    Smoother inSm, mixSm, onSm;
+    Smoother inSm, mixSm, onSm, focusSm;
+    EnvFollower hitFast, hitSlow;     // FOCUS: tells the hits from the tails
+    float hitHold = 0.0f, hitRel = 0.0f;
     bool needsReset = false, linearMode = false, snap = true;
     float activityState = 0.0f;
 };
@@ -48,10 +51,11 @@ public:
 private:
     double sr = 44100.0;
     Biquad loCut, lowShelf, highShelf, hiCut;
-    MasterParams last { -1, -1, -1, -99, -99, -1 };
+    MasterParams last { -1, -1, -1, -99, -99, -1, 1 };
     bool loOn = false, hiOn = false, eqOn = false;
     Smoother density;
-    float limEnv = 0, limRel = 0;
+    std::array<float, 4> limEnv {};
+    float limRel = 0;
 };
 
 /** Running statistics of the incoming audio, used by MAGIC. */
@@ -60,6 +64,28 @@ struct AudioAnalysis
     std::atomic<float> rmsDb { -100.0f }, peakDb { -100.0f };
     std::atomic<float> lowRatio { 0.0f }, highRatio { 0.0f }, onsetsPerSec { 0.0f };
     std::atomic<bool> hasSignal { false };
+};
+
+/** GROOVE: follows the level of your drums (0..1), for MOVE. */
+struct GrooveFollower
+{
+    void prepare (double sampleRate) { sr = sampleRate; env = 0; peak = 0; }
+    float process (const float* const* ch, int numCh, int n, float smooth01) noexcept
+    {
+        const float att = timeToCoeff (2.0f, sr), rel = timeToCoeff (30.0f + 470.0f * smooth01 * smooth01, sr);
+        const float pkRel = timeToCoeff (4000.0f, sr);
+        for (int i = 0; i < n; ++i)
+        {
+            float a = 0.0f;
+            for (int c = 0; c < numCh; ++c) a = std::max (a, std::abs (ch[c][i]));
+            env = a > env ? a + att * (env - a) : a + rel * (env - a);
+            peak = a > peak ? a : a + pkRel * (peak - a);
+        }
+        value = peak > 1.0e-4f ? clampf (env / peak, 0.0f, 1.0f) : 0.0f;
+        return value;
+    }
+    double sr = 44100.0;
+    float env = 0, peak = 0, value = 0;
 };
 
 class Engine

@@ -32,6 +32,17 @@ inline const std::vector<FactoryPreset>& factoryPresets()
     static const std::vector<FactoryPreset> p {
         { "Default", "Drum Bus", "Clean", {} },
 
+        // ---- New in 0.4: PITCH, FOCUS, the upward COMP, SUB Growl and DENSITY stacking
+        { "Deep Tuned Kick", "Kick", "Huge", { { "pitch_on", 1 }, { "pitch_semis", -3 }, { "pitch_body", 30 }, { "punch_weight", 30 },
+            { "comp_squeeze", 25 }, { "clip_in", 2 } } },
+        { "Growl 808", "808", "Dirty", { { "sub_on", 1 }, { "sub_mode", 3 }, { "sub_color", 40 }, { "sub_tune", 45 }, { "sub_level", -6 },
+            { "sat_edge", 25 }, { "clip_in", 3 } } },
+        { "Ghost Note Lift", "Drum Bus", "Roomy", { { "comp_mode", 5 }, { "comp_lift", 70 }, { "comp_squeeze", 30 }, { "air_amount", 25 } } },
+        { "Tape Warble", "Lo-Fi", "Lo-Fi", { { "pitch_on", 1 }, { "pitch_mode", 1 }, { "pitch_semis", -1 }, { "pitch_drift", 40 },
+            { "sat_mode", 3 }, { "sat_in", 4 }, { "air_amount", 0 }, { "eq_hicut", 9000 } } },
+        { "Wall of Drums", "Drum Bus", "Huge", { { "comp_mode", 3 }, { "comp_squeeze", 35 }, { "master_density", 45 }, { "master_stack", 2 } } },
+        { "Tail Crush", "Drum Bus", "Dirty", { { "sat_mode", 2 }, { "sat_in", 9 }, { "sat_zone", 70 }, { "sat_mix", 70 }, { "clip_in", 2 } } },
+
         // ---- Drum Bus
         { "Trap Knock", "Drum Bus", "Punchy", { { "punch_weight", 35 }, { "punch_bite", 30 }, { "comp_mode", 2 }, { "comp_squeeze", 40 },
             { "sat_mode", 1 }, { "sat_in", 4 }, { "sat_mix", 60 }, { "air_amount", 30 }, { "clip_in", 3 }, { "master_density", 25 } } },

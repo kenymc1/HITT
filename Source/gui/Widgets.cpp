@@ -42,10 +42,11 @@ static juce::String shortName (const ParamDef& d)
 //==============================================================================
 Knob::Knob (juce::AudioProcessorValueTreeState& s, const std::string& paramId, juce::Colour accent, bool small,
             juce::String titleOverride, float tSize)
-    : isSmall (small), titleSize (tSize)
+    : id (paramId), isSmall (small), titleSize (tSize)
 {
     const auto& d = def (paramId);
     title = titleOverride.isNotEmpty() ? titleOverride : shortName (d).toUpperCase();
+    baseTip = d.tip;
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 74, 16);
     slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
@@ -69,6 +70,198 @@ void Knob::paint (juce::Graphics& g)
     g.setColour (col::dim);
     g.setFont (HittLookAndFeel::font (titleSize > 0.0f ? titleSize : (isSmall ? 11.0f : 12.0f), true));
     g.drawFittedText (title, getLocalBounds().removeFromTop (16), juce::Justification::centred, 1, 0.8f);
+}
+
+void Knob::enableMove (HittAudioProcessor& p)
+{
+    if (! HittAudioProcessor::canBeMoved (id)) return;
+    proc = &p;
+    slider.onPopup = [this] { showMoveMenu(); };
+    refreshMove();
+}
+
+void Knob::paintOverChildren (juce::Graphics& g)
+{
+    if (proc == nullptr) return;
+    const int k = shownSource >= 0 ? proc->findMove (id) : -1;
+    if (k < 0 && ! dropHover) return;
+
+    // the knob's circle, as the look and feel draws it
+    const auto layout = slider.getLookAndFeel().getSliderLayout (slider);
+    auto b = layout.sliderBounds.translated (slider.getX(), slider.getY()).toFloat().reduced (4.0f);
+    const float r = std::min (b.getWidth(), b.getHeight()) * 0.5f;
+    const auto c = b.getCentre();
+    const auto rot = slider.getRotaryParameters();
+    const float a0 = rot.startAngleRadians, a1 = rot.endAngleRadians;
+    auto angleAt = [&] (float v) { return a0 + juce::jlimit (0.0f, 1.0f, v) * (a1 - a0); };
+
+    if (dropHover)
+    {
+        g.setColour (col::gold.withAlpha (0.9f));
+        g.drawEllipse (c.x - r - 1.5f, c.y - r - 1.5f, (r + 1.5f) * 2.0f, (r + 1.5f) * 2.0f, 2.0f);
+        if (k < 0) return;
+    }
+
+    const auto& mv = proc->getMove (k);
+    const auto colour = col::moveSource (mv.source);
+    const float base = (float) slider.valueToProportionOfLength (slider.getValue());
+    const float lo = mv.source == HittAudioProcessor::moveLfo ? base - std::abs (mv.depth) : std::min (base, base + mv.depth);
+    const float hi = mv.source == HittAudioProcessor::moveLfo ? base + std::abs (mv.depth) : std::max (base, base + mv.depth);
+    const float ringR = r + 0.5f;
+    juce::Path range;
+    range.addCentredArc (c.x, c.y, ringR, ringR, 0.0f, angleAt (lo), angleAt (hi) + 0.001f, true);
+    g.setColour (colour.withAlpha (0.85f));
+    g.strokePath (range, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    const float now = angleAt (proc->getMovedValue (k));
+    const juce::Point<float> dot (c.x + ringR * std::sin (now), c.y - ringR * std::cos (now));
+    g.setColour (colour.brighter (0.4f));
+    g.fillEllipse (dot.x - 3.2f, dot.y - 3.2f, 6.4f, 6.4f);
+    g.setColour (col::bg);
+    g.drawEllipse (dot.x - 3.2f, dot.y - 3.2f, 6.4f, 6.4f, 1.0f);
+}
+
+void Knob::refreshMove()
+{
+    if (proc == nullptr) return;
+    const int k = proc->findMove (id);
+    const int src = k >= 0 ? proc->getMove (k).source : -1;
+    const float depth = k >= 0 ? proc->getMove (k).depth : 0.0f;
+    const float moved = k >= 0 ? proc->getMovedValue (k) : -1.0f;
+    if (src != shownSource || depth != shownDepth)
+    {
+        shownSource = src; shownDepth = depth;
+        slider.setTooltip (src < 0 ? baseTip
+                                   : baseTip + " MOVE: " + (src == HittAudioProcessor::moveLfo ? "LFO" : "GROOVE") + ", depth "
+                                       + juce::String (juce::roundToInt (depth * 100.0f)) + "%. Right-click to change it or take it off.");
+        repaint();
+    }
+    if (k >= 0 && std::abs (moved - shownMoved) > 0.002f) { shownMoved = moved; repaint(); }
+}
+
+bool Knob::isInterestedInDragSource (const SourceDetails& d)
+{
+    return proc != nullptr && d.description.isString() && d.description.toString().startsWith ("move:");
+}
+
+void Knob::itemDropped (const SourceDetails& d)
+{
+    dropHover = false;
+    if (proc == nullptr) return;
+    const int src = d.description.toString().getTrailingIntValue();
+    const auto err = proc->assignMove (id, src);
+    if (onMessage)
+        onMessage (err.isNotEmpty() ? err
+                                    : title + " now moves with " + (src == HittAudioProcessor::moveLfo ? "the LFO" : "your GROOVE")
+                                        + ". Right-click the knob to set how far it moves, or to take it off.");
+    refreshMove();
+    repaint();
+}
+
+void Knob::showMoveMenu()
+{
+    if (proc == nullptr) return;
+    const int k = proc->findMove (id);
+    const int src = k >= 0 ? proc->getMove (k).source : -1;
+    const float depth = k >= 0 ? proc->getMove (k).depth : 0.0f;
+    juce::PopupMenu m;
+    m.addSectionHeader ("MOVE  " + title);
+    m.addItem (1, "Move with GROOVE (follows your hits)", true, src == HittAudioProcessor::moveGroove);
+    m.addItem (2, "Move with LFO (in time with the song)", true, src == HittAudioProcessor::moveLfo);
+    if (k >= 0)
+    {
+        juce::PopupMenu dm;
+        for (int v : { 100, 75, 50, 35, 25, 10, -10, -25, -50, -100 })
+            dm.addItem (1000 + v, (v > 0 ? "+" : "") + juce::String (v) + "%", true, std::abs (depth * 100.0f - (float) v) < 0.5f);
+        m.addSubMenu ("How far it moves", dm);
+        m.addSeparator();
+        m.addItem (3, "Take MOVE off this knob");
+    }
+    juce::Component::SafePointer<Knob> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&slider), [safe] (int r)
+    {
+        if (safe == nullptr || safe->proc == nullptr || r == 0) return;
+        auto& p = *safe->proc;
+        if (r == 1 || r == 2)
+        {
+            const int s = r == 2 ? HittAudioProcessor::moveLfo : HittAudioProcessor::moveGroove;
+            const int existing = p.findMove (safe->id);
+            const float keep = existing >= 0 ? p.getMove (existing).depth : 0.0f;
+            const auto err = p.assignMove (safe->id, s);
+            if (err.isEmpty() && existing >= 0) p.setMoveDepth (safe->id, keep);
+            if (err.isNotEmpty() && safe->onMessage) safe->onMessage (err);
+        }
+        else if (r == 3) p.removeMove (safe->id);
+        else if (r >= 900) p.setMoveDepth (safe->id, (float) (r - 1000) * 0.01f);
+        safe->refreshMove();
+        safe->repaint();
+    });
+}
+
+//==============================================================================
+MoveChip::MoveChip (HittAudioProcessor& p, int src) : source (src), proc (p)
+{
+    setTooltip (src == HittAudioProcessor::moveLfo
+                    ? "LFO: a wobble locked to your song's tempo. Drag it onto any knob to make that knob move in time. "
+                      "Pick the speed and shape next to it."
+                    : "GROOVE: follows your drums. Drag it onto any knob and that knob rises with every hit and falls back in between. "
+                      "Right-click to make it tighter or smoother.");
+    setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+}
+
+void MoveChip::refresh()
+{
+    float v = proc.getSourceValue (source);
+    if (source == HittAudioProcessor::moveLfo) v = 0.5f * (v + 1.0f);
+    if (std::abs (v - shown) > 0.01f) { shown = v; repaint(); }
+}
+
+void MoveChip::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    const auto c = col::moveSource (source);
+    g.setColour (c.withAlpha (dragging ? 0.3f : 0.14f));
+    g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.setColour (c.withAlpha (0.25f + 0.6f * shown));
+    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.4f);
+    // a live dot that glows with the source
+    const float d = 7.0f;
+    const auto dotR = juce::Rectangle<float> (r.getX() + 9.0f, r.getCentreY() - d * 0.5f, d, d);
+    g.setColour (c.withAlpha (0.25f + 0.75f * shown));
+    g.fillEllipse (dotR);
+    g.setColour (c.interpolatedWith (juce::Colours::white, 0.25f));
+    g.setFont (HittLookAndFeel::font (11.5f, true));
+    g.drawText (source == HittAudioProcessor::moveLfo ? "LFO" : "GROOVE", r.withTrimmedLeft (20.0f).withTrimmedRight (6.0f),
+                juce::Justification::centred);
+}
+
+void MoveChip::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu() || source != HittAudioProcessor::moveGroove) return;
+    auto* param = proc.apvts.getParameter ("move_groove_smooth");
+    if (param == nullptr) return;
+    const float now = param->convertFrom0to1 (param->getValue());
+    juce::PopupMenu m;
+    m.addSectionHeader ("GROOVE");
+    m.addItem (1, "Tight (snaps back fast)", true, now < 25.0f);
+    m.addItem (2, "Medium", true, now >= 25.0f && now < 60.0f);
+    m.addItem (3, "Smooth (slow and flowing)", true, now >= 60.0f);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [param] (int r)
+    {
+        if (r == 0) return;
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (param->convertTo0to1 (r == 1 ? 10.0f : (r == 2 ? 40.0f : 80.0f)));
+        param->endChangeGesture();
+    });
+}
+
+void MoveChip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || dragging || e.getDistanceFromDragStart() < 4) return;
+    if (auto* c = juce::DragAndDropContainer::findParentDragContainerFor (this))
+    {
+        dragging = true; repaint();
+        c->startDragging (juce::var ("move:" + juce::String (source)), this);
+    }
 }
 
 //==============================================================================
@@ -365,7 +558,7 @@ void BandMeters::paint (juce::Graphics& g)
     g.setColour (col::dim);
     g.drawText ("BANDS", head, juce::Justification::centredLeft);
     g.setFont (HittLookAndFeel::font (10.5f));
-    g.drawText ("gain reduction", head, juce::Justification::centredRight);
+    g.drawText ("down / up dB", head, juce::Justification::centredRight);
     const char* names[] = { "LOW", "MID", "HIGH" };
     const float rowH = r.getHeight() / 3.0f;
     const int n = 16; const float gap = 1.5f;
@@ -378,14 +571,18 @@ void BandMeters::paint (juce::Graphics& g)
         g.setColour (juce::Colour (220, 220, 228));
         g.setFont (HittLookAndFeel::font (11.0f));
         const float v = values[(size_t) b];
-        g.drawText (v > 0.05f ? "-" + juce::String (v, 1) : juce::String ("0.0"), row.removeFromRight (36.0f), juce::Justification::centredRight);
+        g.drawText (v > 0.05f ? "-" + juce::String (v, 1) : (v < -0.05f ? "+" + juce::String (-v, 1) : juce::String ("0.0")),
+                    row.removeFromRight (36.0f), juce::Justification::centredRight);
         row.removeFromRight (6.0f);
         const float segW = (row.getWidth() - gap * (n - 1)) / n;
-        const float frac = juce::jlimit (0.0f, 1.0f, v / 12.0f);
+        const float frac = juce::jlimit (0.0f, 1.0f, std::abs (v) / 12.0f);
+        const bool lifted = v < 0.0f;   // the upward styles raise the quiet parts: green
         for (int i = 0; i < n; ++i)
         {
             const float t = ((float) i + 0.5f) / n;
-            g.setColour (t <= frac ? juce::Colour (255, 200, 60).interpolatedWith (juce::Colour (245, 110, 20), t) : juce::Colour (34, 30, 34));
+            const auto on = lifted ? col::groove.interpolatedWith (juce::Colour (150, 240, 120), t)
+                                   : juce::Colour (255, 200, 60).interpolatedWith (juce::Colour (245, 110, 20), t);
+            g.setColour (t <= frac ? on : juce::Colour (34, 30, 34));
             g.fillRoundedRectangle (row.getX() + (float) i * (segW + gap), row.getY() + 1.0f, segW, row.getHeight() - 2.0f, 1.0f);
         }
     }
@@ -393,7 +590,8 @@ void BandMeters::paint (juce::Graphics& g)
 
 //==============================================================================
 ModulePanel::ModulePanel (HittAudioProcessor& p, int m, const GhostHistory& ghosts)
-    : module (m), proc (p), ghost (ghosts), modes (p.apvts, pid (m, "mode"), col::module (m), 2)
+    : module (m), proc (p), ghost (ghosts), modes (p.apvts, pid (m, "mode"), col::module (m), 2),
+      grooveChip (p, HittAudioProcessor::moveGroove), lfoChip (p, HittAudioProcessor::moveLfo)
 {
     const auto accent = col::module (m);
     addAndMakeVisible (modes);
@@ -404,9 +602,41 @@ ModulePanel::ModulePanel (HittAudioProcessor& p, int m, const GhostHistory& ghos
     for (const auto& d : paramDefs())
     {
         if (d.module != m || d.kind != ParamDef::Float) continue;
-        if (d.id == pid (m, "in") || d.id == pid (m, "mix")) continue;
+        if (d.id == pid (m, "in") || d.id == pid (m, "mix") || d.id == pid (m, "zone")) continue;
         addAndMakeVisible (knobs.add (new Knob (p.apvts, d.id, accent)));
     }
+    auto relay = [this] (const juce::String& t) { if (onMessage) onMessage (t); };
+    for (auto* k : knobs) { k->enableMove (p); k->onMessage = relay; }
+    for (auto* k : { input.get(), mix.get() }) { k->enableMove (p); k->onMessage = relay; }
+
+    // FOCUS
+    focus.setSliderStyle (juce::Slider::LinearHorizontal);
+    focus.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    focus.setColour (juce::Slider::trackColourId, accent.withAlpha (0.75f));
+    focus.setColour (juce::Slider::backgroundColourId, col::edge);
+    focus.setColour (juce::Slider::thumbColourId, col::text);
+    focus.setTooltip (def (pid (m, "zone")).tip);
+    focus.setDoubleClickReturnValue (true, 0.0);
+    focus.onValueChange = [this] { repaint (focusArea.expanded (2)); };
+    addAndMakeVisible (focus);
+    focusAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, pid (m, "zone"), focus);
+
+    // MOVE
+    addAndMakeVisible (grooveChip);
+    addAndMakeVisible (lfoChip);
+    for (auto [box, id] : { std::pair { &lfoRate, "move_lfo_rate" }, { &lfoShape, "move_lfo_shape" } })
+    {
+        const auto& d = def (id);
+        for (int i = 0; i < (int) d.choices.size(); ++i) box->addItem (d.choices[(size_t) i], i + 1);
+        box->setTooltip (d.tip);
+        box->setColour (juce::ComboBox::backgroundColourId, col::panel2);
+        box->setColour (juce::ComboBox::outlineColourId, col::edge);
+        box->setColour (juce::ComboBox::textColourId, col::text);
+        box->setColour (juce::ComboBox::arrowColourId, col::lfo);
+        addAndMakeVisible (*box);
+    }
+    rateAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "move_lfo_rate", lfoRate);
+    shapeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "move_lfo_shape", lfoShape);
     if (m == kComp) meter = std::make_unique<Meter> ("GR dB", accent, 18.0f);
     if (m == kClip) meter = std::make_unique<Meter> ("GR dB", accent, 12.0f);
     if (m == kSub)  meter = std::make_unique<Meter> ("KICK", accent, 1.0f, Meter::Style::flash);
@@ -457,6 +687,9 @@ ModulePanel::ModulePanel (HittAudioProcessor& p, int m, const GhostHistory& ghos
 
 void ModulePanel::updateMeter()
 {
+    for (auto* k : knobs) k->refreshMove();
+    input->refreshMove(); mix->refreshMove();
+    grooveChip.refresh(); lfoChip.refresh();
     auto& mod = proc.getEngine().getSlot (module).getModule();
     if (meter) meter->setValue (mod.meterDb.load());
     if (bands)
@@ -484,7 +717,7 @@ void ModulePanel::paint (juce::Graphics& g)
         juce::Graphics::ScopedSaveState s (g);
         juce::Path clip; clip.addRoundedRectangle (r.reduced (1.0f), 10.0f);
         g.reduceClipRegion (clip);
-        drawGhost (g, ghost, module, { 4.0f, 2.0f, r.getWidth() - 8.0f, r.getHeight() - 20.0f }, 66, 14.0f / 255.0f, 46.0f / 255.0f);
+        drawGhost (g, ghost, module, { 4.0f, 2.0f, r.getWidth() - 8.0f, r.getHeight() - (float) (14 + bottomH + 10) }, 66, 14.0f / 255.0f, 46.0f / 255.0f);
     }
     g.setColour (col::edge); g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
 
@@ -502,13 +735,60 @@ void ModulePanel::paint (juce::Graphics& g)
     g.setColour (col::edge);
     const float x1 = (float) (18 + leftW + 10);
     const float x2 = (float) getWidth() - (meter ? 18.0f + 58.0f + 6.0f : 18.0f) - 88.0f;
-    g.drawLine (x1, 24, x1, (float) getHeight() - 24, 1.0f);
-    g.drawLine (x2, 24, x2, (float) getHeight() - 24, 1.0f);
+    const float bottomY = (float) (getHeight() - 14 - bottomH - 8);
+    g.drawLine (x1, 24, x1, bottomY - 8.0f, 1.0f);
+    g.drawLine (x2, 24, x2, bottomY - 8.0f, 1.0f);
+    g.drawLine (18.0f, bottomY, (float) getWidth() - 18.0f, bottomY, 1.0f);
+    g.drawLine ((float) moveArea.getX() - 12.0f, bottomY + 8.0f, (float) moveArea.getX() - 12.0f, (float) getHeight() - 12.0f, 1.0f);
+
+    // FOCUS: where the module works, from the hits to the tails
+    const float fv = (float) focus.getValue();
+    auto fa = focusArea;
+    auto head = fa.removeFromTop (16);
+    g.setFont (HittLookAndFeel::font (11.0f, true));
+    g.setColour (col::text.withAlpha (0.85f));
+    g.drawText ("FOCUS", head, juce::Justification::centredLeft);
+    g.setColour (std::abs (fv) < 0.5f ? col::dim : col::module (module));
+    g.drawText (std::abs (fv) < 0.5f ? juce::String ("WHOLE SOUND")
+                                     : (fv < 0 ? "HITS " : "TAILS ") + juce::String (juce::roundToInt (std::abs (fv))) + "%",
+                head, juce::Justification::centredRight);
+    g.setFont (HittLookAndFeel::font (10.5f, true));
+    g.setColour (fv < -0.5f ? col::text : col::dim);
+    g.drawText ("HITS", fa.removeFromLeft (36), juce::Justification::centredLeft);
+    g.setColour (fv > 0.5f ? col::text : col::dim);
+    g.drawText ("TAILS", fa.removeFromRight (40), juce::Justification::centredRight);
+
+    // MOVE
+    auto ma = moveArea;
+    auto mh = ma.removeFromTop (16);
+    g.setFont (HittLookAndFeel::font (11.0f, true));
+    g.setColour (col::text.withAlpha (0.85f));
+    g.drawText ("MOVE", mh, juce::Justification::centredLeft);
+    g.setFont (HittLookAndFeel::font (10.5f));
+    g.setColour (col::dim);
+    g.drawText ("drag onto any knob", mh.withTrimmedLeft (46), juce::Justification::centredLeft);
+    g.drawText ("LFO speed and shape", mh, juce::Justification::centredRight);
 }
 
 void ModulePanel::resized()
 {
     auto r = getLocalBounds().reduced (18, 14);
+    auto bottom = r.removeFromBottom (bottomH);
+    r.removeFromBottom (16);
+    focusArea = bottom.removeFromLeft (300);
+    bottom.removeFromLeft (24);
+    moveArea = bottom;
+    {
+        auto fa = focusArea.withTrimmedTop (16);
+        focus.setBounds (fa.reduced (40, 0).withSizeKeepingCentre (fa.getWidth() - 80, 26));
+        auto ma = moveArea.withTrimmedTop (18);
+        grooveChip.setBounds (ma.removeFromLeft (92).withSizeKeepingCentre (92, 26));
+        ma.removeFromLeft (6);
+        lfoChip.setBounds (ma.removeFromLeft (68).withSizeKeepingCentre (68, 26));
+        lfoShape.setBounds (ma.removeFromRight (104).withSizeKeepingCentre (104, 26));
+        ma.removeFromRight (6);
+        lfoRate.setBounds (ma.removeFromRight (82).withSizeKeepingCentre (82, 26));
+    }
     auto left = r.removeFromLeft (leftW);
     left.removeFromTop (30 + 48 + 18);
     modes.setBounds (left.removeFromTop (28 * modeRows).withTrimmedLeft (-2).withTrimmedRight (-2));

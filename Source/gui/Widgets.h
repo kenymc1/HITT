@@ -34,20 +34,73 @@ struct GhostHistory
 /** Draws one module's ghost trace into r. */
 void drawGhost (juce::Graphics&, const GhostHistory&, int module, juce::Rectangle<float> r, int samples, float fillAlpha, float lineAlpha);
 
-/** A labelled rotary knob bound to one parameter. */
-class Knob final : public juce::Component
+/** A rotary slider that hands a right-click to its owner (for the MOVE menu). */
+class MoveSlider final : public juce::Slider
+{
+public:
+    std::function<void()> onPopup;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() && onPopup) { popupOpen = true; onPopup(); return; }
+        popupOpen = false;
+        juce::Slider::mouseDown (e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! popupOpen) juce::Slider::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override   { if (! popupOpen) juce::Slider::mouseUp (e); popupOpen = false; }
+private:
+    bool popupOpen = false;
+};
+
+/** A labelled rotary knob bound to one parameter. With MOVE enabled, GROOVE and LFO can be dropped on it. */
+class Knob final : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     Knob (juce::AudioProcessorValueTreeState& s, const std::string& paramId, juce::Colour accent, bool small = false,
           juce::String titleOverride = {}, float titleSize = 0.0f);
     void resized() override;
     void paint (juce::Graphics&) override;
-    juce::Slider slider;
+    void paintOverChildren (juce::Graphics&) override;
+
+    /** Lets MOVE drive this knob: drop GROOVE or LFO on it, right-click for depth or to take it off. */
+    void enableMove (HittAudioProcessor& p);
+    /** Repaints the MOVE ring when the movement changed. Call from a timer. */
+    void refreshMove();
+
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override  { dropHover = false; repaint(); }
+    void itemDropped (const SourceDetails&) override;
+
+    MoveSlider slider;
+    const std::string id;
+    std::function<void (const juce::String&)> onMessage;
 private:
-    juce::String title;
+    void showMoveMenu();
+    juce::String title, baseTip;
     bool isSmall;
     float titleSize;
+    HittAudioProcessor* proc = nullptr;
+    bool dropHover = false;
+    int shownSource = -1;
+    float shownMoved = -1.0f, shownDepth = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+/** GROOVE or LFO: drag it onto a knob to make that knob move. It glows with its source. */
+class MoveChip final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    MoveChip (HittAudioProcessor& p, int source);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override { dragging = false; repaint(); }
+    void refresh();
+    const int source;
+private:
+    HittAudioProcessor& proc;
+    float shown = 0.0f;
+    bool dragging = false;
 };
 
 /** Grid of buttons that picks a choice parameter (module character). */
@@ -106,7 +159,7 @@ private:
     float activity = 0.0f;
 };
 
-/** The chain of eight tiles. Drag a tile to move it; the order is saved with the session. */
+/** The chain of nine tiles. Drag a tile to move it; the order is saved with the session. */
 class ChainStrip final : public juce::Component, public juce::DragAndDropTarget
 {
 public:
@@ -119,7 +172,7 @@ public:
     void setActivities (const std::array<float, kNumModules>& a);
     static constexpr int gap = 14;
 
-    bool isInterestedInDragSource (const SourceDetails&) override { return true; }
+    bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.isInt(); }
     void itemDragMove (const SourceDetails&) override;
     void itemDragExit (const SourceDetails&) override { insertIndex = -1; repaint(); }
     void itemDropped (const SourceDetails&) override;
@@ -145,7 +198,7 @@ private:
     juce::String name; juce::Colour colour; float maxV, value = 0.0f; Style style;
 };
 
-/** COMP's three bands: how much each one is being turned down right now. */
+/** COMP's three bands: how much each one is being turned down (or lifted, in the upward styles) right now. */
 class BandMeters final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -164,6 +217,8 @@ public:
     void resized() override;
     void updateMeter();
     const int module;
+    std::function<void (const juce::String&)> onMessage;
+    static constexpr int bottomH = 46;
 private:
     HittAudioProcessor& proc;
     const GhostHistory& ghost;
@@ -171,6 +226,14 @@ private:
     ModeSelector modes;
     std::unique_ptr<Knob> input, mix;
     juce::OwnedArray<Knob> knobs;
+    // FOCUS: hits <-> tails
+    juce::Slider focus;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> focusAttach;
+    // MOVE: the two sources and the LFO's rate and shape
+    MoveChip grooveChip, lfoChip;
+    juce::ComboBox lfoRate, lfoShape;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> rateAttach, shapeAttach;
+    juce::Rectangle<int> focusArea, moveArea;
     std::unique_ptr<Meter> meter;
     std::unique_ptr<BandMeters> bands;
     std::unique_ptr<juce::TextButton> sampleButton;

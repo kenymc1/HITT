@@ -13,11 +13,15 @@ namespace col
     const juce::Colour text     { 0xffededf0 };
     const juce::Colour dim      { 0xff8a8a96 };
     const juce::Colour gold     { 0xfff5b700 };
+    const juce::Colour groove   { 0xff3ddc97 };   // MOVE: GROOVE
+    const juce::Colour lfo      { 0xff8fa8ff };   // MOVE: LFO
+    inline juce::Colour moveSource (int s) { return s == 1 ? lfo : groove; }
     inline juce::Colour module (int m)
     {
         static const juce::Colour c[kNumModules] = { juce::Colour (0xffff6b35), juce::Colour (0xff2ec4b6), juce::Colour (0xffe63946),
                                                      juce::Colour (0xff9b5de5), juce::Colour (0xff4cc9f0), juce::Colour (0xfff7d046),
-                                                     juce::Colour (214, 214, 232), juce::Colour (132, 214, 92) };
+                                                     juce::Colour (214, 214, 232), juce::Colour (132, 214, 92),
+                                                     juce::Colour (255, 95, 170) };
         return c[std::clamp (m, 0, kNumModules - 1)];
     }
 }

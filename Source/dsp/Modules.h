@@ -140,7 +140,7 @@ public:
     void reset() override
     {
         split.reset();
-        for (auto& b : bands) { b.state = 0; b.ms = 0; }
+        for (auto& b : bands) { b.state = 0; b.ms = 0; b.up = 0; b.pk = 0; }
         inMs.reset(); outMs.reset();
         makeup.reset (1.0f);
     }
@@ -148,15 +148,19 @@ public:
 
     void process (float* const* ch, int numCh, int n, const EngineParams& p, int mode) override
     {
-        mode = std::clamp (mode, 0, 3);
+        mode = std::clamp (mode, 0, 5);
         // character: ratio scale, knee dB, attack scale, release scale, rms detect, colour
-        static constexpr float ch_[4][6] = {
+        static constexpr float ch_[6][6] = {
             { 1.0f, 2.0f, 1.0f, 1.0f, 0.0f, 0.0f },   // Clean (VCA)
             { 0.7f, 8.0f, 2.0f, 1.3f, 1.0f, 0.0f },   // Opto
             { 1.5f, 3.0f, 0.3f, 0.8f, 0.0f, 1.0f },   // FET
-            { 0.5f, 10.0f, 1.5f, 1.2f, 1.0f, 0.0f } };// Glue
+            { 0.5f, 10.0f, 1.5f, 1.2f, 1.0f, 0.0f },  // Glue
+            { 1.0f, 6.0f, 1.0f, 1.0f, 1.0f, 0.0f },   // Upward: only lifts the quiet parts
+            { 1.0f, 4.0f, 1.0f, 1.0f, 0.0f, 0.0f } }; // Up + Down
         const auto& c_ = ch_[mode];
-        const float sq = p.comp.squeeze;
+        const bool upward = mode >= 4;
+        const float sq = mode == 4 ? 0.0f : p.comp.squeeze;
+        const float lift = upward ? clampf (p.comp.lift, 0.0f, 1.0f) : 0.0f;
         const float tilt = p.comp.tilt;
         const float amt[3] = { clampf (1.0f - tilt, 0.0f, 2.0f), 1.0f, clampf (1.0f + tilt, 0.0f, 2.0f) };
         const float attMs = lerpf (40.0f, 0.2f, std::pow (p.comp.speed, 0.7f)) * c_[2];
@@ -167,14 +171,21 @@ public:
         const float knee = c_[1];
         const bool rms = c_[4] > 0.5f, colour = c_[5] > 0.5f;
 
-        float thr[3], slope[3];
+        float thr[3], slope[3], upThr[3], upMax[3], upSlope[3];
         for (int b = 0; b < 3; ++b)
         {
             const float a = std::min (1.2f, sq * amt[b]);
             thr[b] = -6.0f - 30.0f * a;
             const float ratio = 1.0f + 6.0f * a * c_[0];
             slope[b] = 1.0f / ratio - 1.0f; // negative
+            // LIFT: everything quieter than the upward threshold is raised (up to upMax dB), silence is left alone
+            const float l = std::min (1.2f, lift * amt[b]);
+            upThr[b] = -14.0f - 10.0f * l;
+            upMax[b] = 18.0f * l;
+            upSlope[b] = 0.5f + 0.4f * l;
         }
+        const float liftOffC = timeToCoeff (0.3f, sr), pkRelC = timeToCoeff (12.0f, sr);
+        const float liftUpC = timeToCoeff (clampf (relMs * 0.2f, 15.0f, 120.0f), sr);   // how fast the lift comes in after a hit
 
         float maxGr = 0.0f, bandMax[3] {};
         for (int i = 0; i < n; ++i)
@@ -199,16 +210,29 @@ public:
                 auto& B = bands[b];
                 float lvl = std::abs (bnd[b][0]);
                 if (numCh > 1) lvl = std::max (lvl, std::abs (bnd[b][1]));
+                B.pk = lvl > B.pk ? lvl : lvl + pkRelC * (B.pk - lvl);     // peak level for the lift, so it never boosts a hit
                 if (rms)
                 {
                     B.ms = lvl * lvl + rmsCoeff * (B.ms - lvl * lvl);
                     lvl = std::sqrt (B.ms) * 1.41f;
                 }
-                const float over = gainToDb (lvl) - thr[b];
-                float gr = 0.0f; // positive dB of reduction
-                if (2.0f * over <= -knee) gr = 0.0f;
+                const float lvlDb = gainToDb (lvl);
+                const float over = lvlDb - thr[b];
+                float gr = 0.0f; // positive dB of reduction, negative dB of lift
+                if (sq <= 0.0f || 2.0f * over <= -knee) gr = 0.0f;
                 else if (2.0f * std::abs (over) <= knee) { const float t = over + knee * 0.5f; gr = -slope[b] * t * t / (2.0f * knee); }
                 else gr = -slope[b] * over;
+                float up = 0.0f; // dB of lift
+                if (upMax[b] > 0.0f)
+                {
+                    const float pkDb = gainToDb (B.pk);
+                    const float under = upThr[b] - pkDb;
+                    if (under > 0.0f)
+                    {
+                        const float floorFade = clampf ((pkDb + 78.0f) / 12.0f, 0.0f, 1.0f); // no lift for silence and noise
+                        up = std::min (upMax[b], under * upSlope[b]) * floorFade;
+                    }
+                }
 
                 if (gr > B.state) B.state = gr + attC * (B.state - gr);
                 else
@@ -216,9 +240,12 @@ public:
                     const float rc = lerpf (relFastC, relSlowC, clampf (B.state / 12.0f, 0.0f, 1.0f));
                     B.state = gr + rc * (B.state - gr);
                 }
+                // the lift leaves as fast as a hit arrives and comes back in the tail
+                B.up = up < B.up ? up + liftOffC * (B.up - up) : up + liftUpC * (B.up - up);
+                const float total = B.state - B.up;
                 maxGr = std::max (maxGr, B.state);
-                bandMax[b] = std::max (bandMax[b], B.state);
-                const float g = dbToGain (-B.state);
+                if (std::abs (total) > std::abs (bandMax[b])) bandMax[b] = total;
+                const float g = dbToGain (-total);
                 for (int c = 0; c < numCh; ++c)
                 {
                     float y = bnd[b][c] * g;
@@ -240,11 +267,11 @@ public:
         for (int b = 0; b < 3; ++b) bandGr[(size_t) b].store (bandMax[b]);
     }
 
-    /** Gain reduction of the LOW, MID and HIGH bands in dB, for the band meters. */
+    /** Gain change of the LOW, MID and HIGH bands in dB, for the band meters: positive is turned down, negative is lifted. */
     std::array<std::atomic<float>, 3> bandGr {};
 
 private:
-    struct Band { float state = 0, ms = 0; };
+    struct Band { float state = 0, ms = 0, up = 0, pk = 0; };
     double sr = 44100.0;
     MultiSplitter<2> split;
     Band bands[3];
@@ -475,7 +502,7 @@ public:
     void process (float* const* ch, int numCh, int n, const EngineParams& p, int mode) override
     {
         const auto& s = p.sub;
-        mode = std::clamp (mode, 0, 2);
+        mode = std::clamp (mode, 0, 3);
         if (std::abs (s.lowCutHz - lastLowCut) > 0.01f)
         {
             hp.design (Biquad::Type::highpass, sr, s.lowCutHz, 0.707);
@@ -486,6 +513,8 @@ public:
         const float decayC = (float) std::exp (-6.9 / (std::max (10.0f, s.decayMs) * 0.001 * sr));
         const float colK = 1.0f + 9.0f * s.color;
         const float colNorm = 1.0f / std::tanh (colK);
+        const float growlK = 6.0f + 14.0f * s.color, growlBias = 0.25f;
+        const float growlNorm = 0.8f / std::tanh (growlK), growlDc = std::tanh (growlK * growlBias);
         level.setTarget (dbToGain (s.levelDb));
         const float atkSamples = 0.0015f * (float) sr;
         const float dt = 1.0f / (float) sr;
@@ -518,13 +547,21 @@ public:
             for (auto& v : voices)
             {
                 if (! v.active) continue;
-                const float drop = mode == 2 ? 1.0f * std::exp (-v.t / 0.035f) : 0.03f * std::exp (-v.t / 0.02f);
+                const float drop = mode == 2 ? 1.0f * std::exp (-v.t / 0.035f)
+                                 : mode == 3 ? 0.45f * std::exp (-v.t / 0.025f)
+                                             : 0.03f * std::exp (-v.t / 0.02f);
                 const float freq = s.tuneHz * (1.0f + drop);
                 v.phase += freq * dt;
                 if (v.phase >= 1.0f) v.phase -= 1.0f;
                 float w = std::sin (kTwoPi * v.phase);
                 if (mode == 1) w = 0.85f * w + 0.3f * std::sin (2.0f * kTwoPi * v.phase) * std::abs (w);
-                if (s.color > 0.0f) w = std::tanh (colK * w) * colNorm;
+                if (mode == 3)
+                {
+                    // Growl: a sub driven hard into uneven saturation, like a distorted 808
+                    const float x = w + 0.5f * std::sin (2.0f * kTwoPi * v.phase + 0.6f);
+                    w = (std::tanh (growlK * (x + growlBias)) - growlDc) * growlNorm;
+                }
+                else if (s.color > 0.0f) w = std::tanh (colK * w) * colNorm;
                 const float atk = std::min (1.0f, v.samples / atkSamples);
                 sub += w * v.amp * v.vel * atk;
                 v.amp *= v.releasing ? releaseC : decayC;

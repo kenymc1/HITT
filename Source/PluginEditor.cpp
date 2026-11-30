@@ -8,7 +8,7 @@ static const juce::String defaultHint = "Hover over any control to see what it d
 
 HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p), topDisplay (p), browser (p), presetBar (p, browser),
-      chain (p, [this] (int m) { selectModule (m); }, ghosts), master (p.apvts)
+      chain (p, [this] (int m) { selectModule (m); }, ghosts), master (p)
 {
     setLookAndFeel (&lnf);
     tooltipWindow.setLookAndFeel (&lnf);
@@ -42,7 +42,7 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
         { proc.cancelCalibration(); showMessage ("Auto Cal cancelled."); }
         else proc.startCalibration();
     };
-    magicButton.setTooltip ("MAGIC: builds a fresh set of settings across all eight modules, tuned to the audio playing "
+    magicButton.setTooltip ("MAGIC: builds a fresh set of settings across all nine modules, tuned to the audio playing "
                             "right now. Locked modules stay as they are. Press again for another idea, or UNDO to go back.");
     magicButton.setColour (juce::TextButton::buttonColourId, col::gold.withAlpha (0.18f));
     magicButton.setColour (juce::TextButton::textColourOffId, col::gold);
@@ -64,8 +64,13 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     content.addAndMakeVisible (presetBar);
     content.addAndMakeVisible (chain);
     for (int m = 0; m < kNumModules; ++m)
-        content.addChildComponent (panels.add (new ModulePanel (p, m, ghosts)));
+    {
+        auto* pnl = panels.add (new ModulePanel (p, m, ghosts));
+        pnl->onMessage = [this] (const juce::String& t) { showMessage (t); };
+        content.addChildComponent (pnl);
+    }
     content.addAndMakeVisible (master);
+    master.onMessage = [this] (const juce::String& t) { showMessage (t); };
     content.addChildComponent (browser);
     presetBar.onMessage = [this] (const juce::String& t) { showMessage (t); };
     browser.onMessage = [this] (const juce::String& t) { showMessage (t); };
@@ -123,8 +128,8 @@ void HittAudioProcessorEditor::resized()
     presetBar.setBounds (PresetBar::barX, PresetBar::barY, PresetBar::barW, PresetBar::barH);
     topDisplay.setBounds (18, 116, (int) TopDisplay::width, (int) TopDisplay::height);
     chain.setBounds (16, 260, designW - 32, 70);
-    for (auto* pnl : panels) pnl->setBounds (16, 338, 772, 300);
-    master.setBounds (796, 338, 188, 300);
+    for (auto* pnl : panels) pnl->setBounds (16, 338, 772, 360);
+    master.setBounds (796, 338, 188, 360);
     browser.setBounds (0, 0, designW, designH);
 }
 
@@ -151,7 +156,7 @@ void HittAudioProcessorEditor::Content::paintBadge (juce::Graphics& g)
 {
     // the maker's badge, centred at the bottom
     using W = HittLookAndFeel::Weight;
-    const float y = 696.0f;
+    const float y = 756.0f;
     const auto bold = HittLookAndFeel::inter (W::extraBold, 10.0f), med = HittLookAndFeel::inter (W::medium, 10.0f);
     auto width = [] (const juce::String& t, const juce::Font& f, float tracking)
     {
@@ -287,6 +292,7 @@ void HittAudioProcessorEditor::timerCallback()
     topDisplay.update (level);
     chain.setActivities (act);
     for (auto* pnl : panels) if (pnl->isVisible()) pnl->updateMeter();
+    master.refreshMoves();
     presetBar.refresh();
 
     // Auto Cal feedback

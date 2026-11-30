@@ -18,8 +18,8 @@ public:
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 
-    static constexpr int designW = 1000, designH = 716;
-    static constexpr int infoY = 652;
+    static constexpr int designW = 1000, designH = 776;
+    static constexpr int infoY = 712;
 
 private:
     class Content final : public juce::Component
