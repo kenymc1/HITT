@@ -1,5 +1,5 @@
 #pragma once
-// HITT - the six processing modules.
+// HITT - the processing modules (BITE and VERB live in BiteVerb.h).
 //
 // Every module processes its audio in place ("wet" only). The ModuleSlot in
 // Engine.h wraps each one with input drive, dry/wet mix, bypass and a dry path
@@ -176,7 +176,7 @@ public:
             slope[b] = 1.0f / ratio - 1.0f; // negative
         }
 
-        float maxGr = 0.0f;
+        float maxGr = 0.0f, bandMax[3] {};
         for (int i = 0; i < n; ++i)
         {
             float bnd[3][2] {};
@@ -217,6 +217,7 @@ public:
                     B.state = gr + rc * (B.state - gr);
                 }
                 maxGr = std::max (maxGr, B.state);
+                bandMax[b] = std::max (bandMax[b], B.state);
                 const float g = dbToGain (-B.state);
                 for (int c = 0; c < numCh; ++c)
                 {
@@ -236,7 +237,11 @@ public:
             for (int c = 0; c < numCh; ++c) ch[c][i] = out[c] * mk;
         }
         meterDb.store (maxGr);
+        for (int b = 0; b < 3; ++b) bandGr[(size_t) b].store (bandMax[b]);
     }
+
+    /** Gain reduction of the LOW, MID and HIGH bands in dB, for the band meters. */
+    std::array<std::atomic<float>, 3> bandGr {};
 
 private:
     struct Band { float state = 0, ms = 0; };

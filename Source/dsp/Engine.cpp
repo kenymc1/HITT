@@ -121,6 +121,8 @@ Engine::Engine()
     slots[kSub]   = std::make_unique<ModuleSlot> (std::make_unique<SubModule>(),   IM::detector);
     slots[kAir]   = std::make_unique<ModuleSlot> (std::make_unique<AirModule>(),   IM::drive);
     slots[kClip]  = std::make_unique<ModuleSlot> (std::make_unique<ClipModule>(),  IM::push);
+    slots[kBite]  = std::make_unique<ModuleSlot> (std::make_unique<BiteModule>(),  IM::detector);
+    slots[kVerb]  = std::make_unique<ModuleSlot> (std::make_unique<VerbModule>(),  IM::drive);
 }
 
 void Engine::prepare (double sampleRate, int maximumBlock, int numChannels)
@@ -139,7 +141,10 @@ void Engine::prepare (double sampleRate, int maximumBlock, int numChannels)
         for (auto& s : slots) s->setLinearPhase (linear);
     }
 
-    inTrim.prepare (sr, 30.0f); outTrim.prepare (sr, 30.0f); orderFade.prepare (sr, 3.0f);
+    inTrim.prepare (sr, 30.0f); outTrim.prepare (sr, 30.0f); orderFade.prepare (sr, 3.0f); mixSm.prepare (sr, 20.0f);
+    master.prepare (sr);
+    dryDelay.prepare (latencyLP + 8);
+    for (auto& d : dryIn) d.assign ((size_t) maxBlock, 0.0f);
     anLow.design (Biquad::Type::lowpass, sr, 150.0, 0.707);
     anHigh.design (Biquad::Type::highpass, sr, 5000.0, 0.707);
     anC = timeToCoeff (2000.0f, sr);
@@ -153,7 +158,11 @@ void Engine::prepare (double sampleRate, int maximumBlock, int numChannels)
 void Engine::reset()
 {
     for (auto& s : slots) s->reset();
-    inTrim.reset (1.0f); outTrim.reset (1.0f); orderFade.reset (1.0f);
+    inTrim.reset (1.0f); outTrim.reset (1.0f); orderFade.reset (1.0f); mixSm.reset (1.0f);
+    master.reset();
+    dryDelay.reset();
+    dryDelay.setDelay (linear ? latencyLP : 0);
+    mixSnap = true;
     anLow.reset(); anHigh.reset(); onFast.reset(); onSlow.reset();
     eAll = eLow = eHigh = pkHold = 0.0f; onHold = 0; onsetRate = 0.0f;
 }
@@ -164,6 +173,8 @@ void Engine::setLinearPhase (bool lp)
 {
     linear = lp;
     for (auto& s : slots) { s->setLinearPhase (lp); s->reset(); }
+    dryDelay.reset();
+    dryDelay.setDelay (lp ? latencyLP : 0);
 }
 
 void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p)
@@ -186,6 +197,15 @@ void Engine::processChunk (float* const* ch, int numCh, int n, const EngineParam
 {
     inTrim.setTarget (dbToGain (p.inputDb));
     outTrim.setTarget (dbToGain (p.outputDb));
+    mixSm.setTarget (clampf (p.master.mix, 0.0f, 1.0f));
+    if (mixSnap) { mixSm.reset (mixSm.target); mixSnap = false; }
+
+    // keep the untouched input for the whole-plugin MIX, delayed to line up with the processed sound
+    for (int i = 0; i < n; ++i)
+    {
+        for (int c = 0; c < numCh; ++c) dryIn[(size_t) c][(size_t) i] = dryDelay.process (ch[c][i], c);
+        dryDelay.advance();
+    }
 
     float ip = 0.0f, ipc[2] = { 0.0f, 0.0f };
     const int scopeStart = scopePos.load (std::memory_order_relaxed);
@@ -215,14 +235,18 @@ void Engine::processChunk (float* const* ch, int numCh, int n, const EngineParam
     for (int idx : currentOrder)
         slots[(size_t) idx]->process (ch, numCh, n, p, idx);
 
+    master.process (ch, numCh, n, p.master);
+
     float op = 0.0f, opc[2] = { 0.0f, 0.0f }; double ms = 0.0;
     for (int i = 0; i < n; ++i)
     {
         const float g = outTrim.next() * orderFade.next();
+        const float mix = mixSm.next();
         float mono = 0.0f;
         for (int c = 0; c < numCh; ++c)
         {
-            float y = ch[c][i] * g;
+            const float d = dryIn[(size_t) c][(size_t) i];
+            float y = d + mix * (ch[c][i] * g - d);
             if (! std::isfinite (y)) y = 0.0f;
             ch[c][i] = y;
             op = std::max (op, std::abs (y)); opc[c] = std::max (opc[c], std::abs (y));
@@ -264,5 +288,76 @@ void Engine::analyse (float* const* ch, int numCh, int n)
     analysis.lowRatio.store (sig ? clampf (eLow / eAll, 0.0f, 1.0f) : 0.0f);
     analysis.highRatio.store (sig ? clampf (eHigh / eAll, 0.0f, 1.0f) : 0.0f);
     analysis.onsetsPerSec.store (onsetRate);
+}
+} // namespace hitt
+
+//==============================================================================
+namespace hitt
+{
+void MasterStage::prepare (double sampleRate)
+{
+    sr = sampleRate;
+    density.prepare (sr, 30.0f);
+    limRel = timeToCoeff (80.0f, sr);
+    last = { -1, -1, -1, -99, -99, -1 };
+    reset();
+}
+
+void MasterStage::reset()
+{
+    for (auto* b : { &loCut, &lowShelf, &highShelf, &hiCut }) b->reset();
+    density.reset (density.target);
+    limEnv = 0.0f;
+    densityGrDb.store (0.0f);
+}
+
+void MasterStage::process (float* const* ch, int numCh, int n, const MasterParams& p)
+{
+    // vintage EQ: low cut, low shelf at 90 Hz, high shelf at 11 kHz, high cut (coefficients follow the knobs per block)
+    if (p.loCutHz != last.loCutHz) { loOn = p.loCutHz > 20.5f; if (loOn) loCut.design (Biquad::Type::highpass, sr, p.loCutHz, 0.75); }
+    if (p.hiCutHz != last.hiCutHz) { hiOn = p.hiCutHz < 19900.0f; if (hiOn) hiCut.design (Biquad::Type::lowpass, sr, p.hiCutHz, 0.75); }
+    if (p.lowDb != last.lowDb) lowShelf.design (Biquad::Type::lowShelf, sr, 90.0, 0.6, p.lowDb);
+    if (p.highDb != last.highDb) highShelf.design (Biquad::Type::highShelf, sr, 11000.0, 0.6, p.highDb);
+    const bool lowOn = std::abs (p.lowDb) > 0.01f, highOn = std::abs (p.highDb) > 0.01f;
+    if (! loOn && last.loCutHz > 20.5f) loCut.reset();
+    if (! hiOn && last.hiCutHz < 19900.0f && last.hiCutHz > 0.0f) hiCut.reset();
+    last = p;
+
+    if (loOn || lowOn || highOn || hiOn)
+        for (int c = 0; c < numCh; ++c)
+            for (int i = 0; i < n; ++i)
+            {
+                float x = ch[c][i];
+                if (loOn) x = loCut.process (x, c);
+                if (lowOn) x = lowShelf.process (x, c);
+                if (highOn) x = highShelf.process (x, c);
+                if (hiOn) x = hiCut.process (x, c);
+                ch[c][i] = x;
+            }
+
+    // DENSITY: drive into a soft saturator, then a fast limiter, for weight and loudness
+    density.setTarget (clampf (p.density, 0.0f, 1.0f));
+    if (density.target < 1.0e-4f && density.value < 1.0e-4f) { density.reset (0.0f); densityGrDb.store (0.0f); return; }
+    float maxGr = 0.0f;
+    const float ceiling = 0.97f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float d = density.next();
+        const float drive = dbToGain (10.0f * d), comp = dbToGain (-5.5f * d);
+        float pk = 0.0f;
+        float y[2] {};
+        for (int c = 0; c < numCh; ++c)
+        {
+            const float x = ch[c][i];
+            const float s = std::tanh (x * drive * 0.8f) * 1.25f * comp;
+            y[c] = x + d * (s - x) * std::min (1.0f, d * 4.0f);
+            pk = std::max (pk, std::abs (y[c]));
+        }
+        limEnv = pk > limEnv ? pk : pk + limRel * (limEnv - pk);
+        const float g = limEnv > ceiling ? ceiling / limEnv : 1.0f;
+        maxGr = std::max (maxGr, -gainToDb (g));
+        for (int c = 0; c < numCh; ++c) ch[c][i] = kneeClip (y[c] * g / ceiling, 0.05f) * ceiling;
+    }
+    densityGrDb.store (maxGr);
 }
 } // namespace hitt

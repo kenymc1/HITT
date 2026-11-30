@@ -1,12 +1,12 @@
 # HITT
 
-HITT is a drum and 808 processor by McEastland Media Group. It runs as a VST3 plugin in Ableton Live (and other DAWs), as an Audio Unit on Mac, and as a standalone app.
+HITT is a drum FX processor for drums and 808s by McEastland Media Group. It runs as a VST3 plugin in Ableton Live (and other DAWs), as an Audio Unit on Mac, and as a standalone app.
 
-Six modules run in a chain you can reorder: **PUNCH, COMP, SATURATE, SUB, AIR and CLIP**. Global tools help you get a good sound fast: Auto-Cal, MAGIC, two phase modes, a spectrum analyser with three looks (HEAT, PRISM and WATERFALL), block meters, and plain-language tooltips on every control.
+Eight modules run in a chain you can reorder: **PUNCH, COMP, SATURATE, SUB, AIR, CLIP, BITE and VERB**. A MASTER strip after the chain has a big whole-plugin MIX, DENSITY and a vintage EQ. Global tools help you get a good sound fast: presets (including a Lo-Fi set), four snapshots, UNDO and REDO, INTENSITY, Auto-Cal, MAGIC, ROLL, two phase modes, a spectrum analyser with three looks (HEAT, PRISM and WATERFALL), block meters, and plain-language tooltips on every control.
 
 ![HITT](docs/hitt-screen.png)
 
-Version 0.2.0. See [What has been tested](#what-has-been-tested) before you rely on a build.
+Version 0.3.0. See [What has been tested](#what-has-been-tested) before you rely on a build.
 
 ---
 
@@ -17,8 +17,8 @@ These two scripts build HITT on your own computer and install it. The first run 
 ### Mac
 1. **Install Apple's Command Line Tools** (free, one time). Open **Terminal** (in Applications > Utilities), paste `xcode-select --install`, press Return, and click **Install** in the window that appears. Wait for it to finish. If Terminal says they're already installed, that's fine.
 2. **Install CMake** (free, one time). Go to cmake.org/download, download the **macOS Universal .dmg**, open it and drag **CMake** into Applications.
-3. **Unzip HITT.** Double-click `HITT-0.2.0-source.zip` in your Downloads. You get a folder called `drum-plugin`.
-4. **Run the installer script.** In the `drum-plugin` folder, double-click **Install HITT - Mac.command**. Terminal opens and builds HITT. The first run takes about 10 to 20 minutes. It ends with "HITT 0.2.0 is installed".
+3. **Unzip HITT.** Double-click `HITT-0.3.0-source.zip` in your Downloads. You get a folder called `drum-plugin`.
+4. **Run the installer script.** In the `drum-plugin` folder, double-click **Install HITT - Mac.command**. Terminal opens and builds HITT. The first run takes about 10 to 20 minutes. It ends with "HITT 0.3.0 is installed".
    - The first time you open a newly downloaded copy, macOS may say it can't verify the file. Right-click it and choose **Open**, then **Open** again. On macOS 15 (Sequoia) or later, click **Done**, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to the message about the file, then confirm.
    - If double-clicking doesn't work, use Terminal instead: type `bash ` (with a space after it), drag the file into the Terminal window and press Return.
 5. **Turn it on in Live.** Open **Live > Settings > Plug-Ins**, turn on **Use VST3 Plug-in System Folders** (and **Use Audio Units** if you like), then click **Rescan**. HITT shows up under **Plug-Ins > VST3 > McEastland Media Group**.
@@ -28,7 +28,7 @@ These two scripts build HITT on your own computer and install it. The first run 
 Because HITT is built on your own Mac, macOS doesn't ask you to approve the plugin itself. The script installs it for your user account only, so it doesn't ask for your password either. To uninstall, delete `HITT.vst3` from `~/Library/Audio/Plug-Ins/VST3`, `HITT.component` from `~/Library/Audio/Plug-Ins/Components`, `HITT.app` from `~/Applications`, and the `HITT` folder in `~/Library/Application Support`.
 
 ### Windows
-1. Unzip `HITT-0.2.0-source.zip`. Right-click it and choose **Extract All**, because the script can't run from inside the zip.
+1. Unzip `HITT-0.3.0-source.zip`. Right-click it and choose **Extract All**, because the script can't run from inside the zip.
 2. Install **Visual Studio Community** (free) from visualstudio.microsoft.com. During setup, tick the **Desktop development with C++** workload.
 3. In the `drum-plugin` folder, double-click **Install HITT - Windows.bat**. If Windows warns about it, choose **More info > Run anyway**. Then allow administrator access, which it needs to put the plugin in `C:\Program Files\Common Files\VST3`.
 4. If it says git is missing, install Git for Windows from git-scm.com and run the script again.
@@ -43,7 +43,7 @@ The short version for friends is in [INSTALL.md](INSTALL.md).
 ### Mac (macOS 11 or later, Apple Silicon and Intel)
 These steps are for the .pkg installer that GitHub builds (see [Automatic builds](#automatic-builds-github-actions)).
 
-1. Open `HITT-0.2.0-mac.pkg` and follow the installer. You can choose any of the three parts:
+1. Open `HITT-0.3.0-mac.pkg` and follow the installer. You can choose any of the three parts:
    - **VST3** goes to `/Library/Audio/Plug-Ins/VST3/HITT.vst3`
    - **Audio Unit** goes to `/Library/Audio/Plug-Ins/Components/HITT.component`
    - **Standalone app** goes to `/Applications/HITT.app`
@@ -53,7 +53,7 @@ These steps are for the .pkg installer that GitHub builds (see [Automatic builds
 ### Windows (10 or 11, 64-bit)
 These steps are for the installer that GitHub builds.
 
-1. Run `HITT-0.2.0-windows.exe`.
+1. Run `HITT-0.3.0-windows.exe`.
 2. The VST3 goes to `C:\Program Files\Common Files\VST3\HITT.vst3`, which is the folder every DAW scans. The standalone app goes to `C:\Program Files\McEastland Media Group\HITT\HITT.exe`.
 3. If the installer isn't code-signed, Windows SmartScreen may warn you. Choose **More info > Run anyway**.
 
@@ -70,15 +70,17 @@ To uninstall on Mac, delete the three files listed above. On Windows, use **Sett
 ## Using HITT
 
 ### The screen
-- **Top bar:** the phase mode (ZERO LATENCY / LINEAR PHASE), AUTO CAL, MAGIC with UNDO, and the global Input and Output knobs.
+- **Top bar:** the phase mode (ZERO LATENCY / LINEAR PHASE), AUTO CAL, MAGIC, and the global INTENSITY, Input and Output knobs.
+- **Preset bar:** the preset name (click it to browse), previous and next, SAVE, ROLL, snapshots A to D with COPY, and UNDO and REDO.
 - **Analyser:** your drums across the frequency range, lows on the left and highs on the right. Pick a look with the switch at its top left, and HITT remembers it with your session:
   - **HEAT:** glowing block bars that heat up from deep red to white-gold, with falling peak caps.
   - **PRISM:** a colour-filled curve of the sound after HITT, with a grey line showing the sound before HITT, so you can see what it changed.
   - **WATERFALL:** the last 4 seconds scrolling past, with kicks low down and hats at the top.
 - **Meters:** IN and OUT block meters for both channels with peak hold, then one meter per module showing how hard it's working.
-- **Chain strip:** one tile per module, in processing order. **Drag a tile left or right to reorder the chain.** Click a tile to open that module. The power button on each tile turns the module on or off.
+- **Chain strip:** one tile per module, in processing order. **Drag a tile left or right to reorder the chain.** Click a tile to open that module. The power button on each tile turns the module on or off. The padlock locks a module, so presets, ROLL and MAGIC leave it exactly as it is.
   A faint trace behind each tile shows what that module has been doing over the last few seconds. COMP's trace hangs down from the top, because it shows gain reduction.
-- **Module panel:** the selected module's CHARACTER modes, its own Input and Mix knobs, and its main knobs. The same trace runs large and faint behind the open module. COMP and CLIP have a block gain-reduction meter that lights from the top down.
+- **Module panel:** the selected module's CHARACTER modes, its own Input and Mix knobs, and its main knobs. The same trace runs large and faint behind the open module. COMP and CLIP have a block gain-reduction meter that lights from the top down, and COMP also shows how much each of its three bands is turned down. BITE and VERB have a level meter.
+- **MASTER strip:** on the right, after the whole chain. See [MASTER](#master-after-the-chain).
 - **Info bar:** at the bottom of the window. Hover over any control and it explains in plain words what the control does. Hover tooltips show the same text.
 
 The window can be resized from the corner, from 60% to 200%. Double-click any knob to reset it.
@@ -87,7 +89,7 @@ The window can be resized from the corner, from 60% to 200%. Double-click any kn
 - **Power:** turns the module off. Switching is a short crossfade, so there are no clicks.
 - **Input:** how hard the module is driven. For SATURATE and CLIP it's drive into the effect. For COMP it's how hard the signal pushes into the compressor. For SUB it's the trigger level the kick detector sees.
 - **Mix:** blends the processed sound with the dry sound for parallel processing. The dry sound is kept time-aligned, so blending never smears the transients.
-- **CHARACTER:** three to five modes that change how the module reacts.
+- **CHARACTER:** three to eight modes that change how the module reacts.
 
 ### PUNCH: transient shaper
 Splits the sound at 160 Hz so the kick and 808 are shaped separately from the snare, claps and hats.
@@ -140,14 +142,50 @@ Usually last in the chain. It catches peaks so the drums can be louder without g
 - **Sheen:** tone of the clipping, from dark and smooth to bright and crisp.
 - Meter: gain reduction. Modes: **Hard, Soft, Analog, Warm, Crisp.**
 
+### BITE: a burst on every hit
+Listens for snares, claps and hats and layers a short burst on each one, for crack, grit or lo-fi hiss. Kicks are left alone. It's off by default.
+- **Amount:** how loud the burst is compared with each hit.
+- **Length:** how long each burst rings, from 5 ms to half a second.
+- **Tone:** left is darker, right is brighter and thinner.
+- **Trigger:** how hard a hit must be to fire the burst. Higher keeps ghost notes and hat spill clean.
+- **Width:** stereo width of the burst. 0% is mono.
+- **Your Sample:** click **LOAD YOUR SAMPLE** to use your own WAV, AIFF or FLAC (up to 2 seconds). The file is remembered with your session, so keep it where it is.
+- Meter: level of the bursts. Sources: **White, Pink, Tape Hiss, Vinyl, Clap, Shaker, Crunch, Your Sample.** Tape Hiss and Vinyl also add a quiet bed of noise that rides with your drums and goes silent when they stop.
+
+### VERB: reverb for drums
+A room or reverb that ducks under the hits and keeps the low end clean. It's off by default. Its Input is the send into the reverb, and its Mix is how loud the reverb is (30% to start).
+- **Size:** how big the space is.
+- **Decay:** how long the tail lasts, from 0.2 to 8 seconds.
+- **Pre-Delay:** a short gap before the reverb starts, so the hit stays upfront.
+- **Tone:** darker to the left, brighter to the right.
+- **Duck:** turns the reverb down while the drums hit and lets it bloom in the gaps.
+- **Width:** stereo width of the reverb.
+- Meter: reverb level. Spaces: **Booth, Studio, Big Room, Hall, Plate, Spring, Gated** (the 80s cut-off tail) and **Reverse** (swells up after each hit, then cuts off).
+
+### MASTER: after the chain
+- **MIX:** the big knob. Blends the whole of HITT with your untouched drums, from 0% (dry) to 100%. The dry sound is kept in time with the processed sound in both phase modes.
+- **DENSITY:** thickens and glues the whole beat with gentle saturation and a limiter that keeps peaks under 0 dB.
+- **EQ (vintage):** LO CUT (off to 300 Hz), LOW and HIGH shelves (plus or minus 12 dB) and HI CUT (off down to 2 kHz). LO CUT all the way left and HI CUT all the way right are off.
+- The global Output knob only changes the processed sound, so MIX at 0% always gives back your drums at their own level.
+
+### Presets, snapshots and undo
+- **Presets:** click the preset name to open the browser. Search by name, filter by style (Punchy, Clean, Dirty, Roomy, Lo-Fi, Huge) and by category (Kick, Snare, Drum Bus, 808, Lo-Fi, Big Rooms, Yours), and click the star to keep a preset in **Favourites**. Click a preset to hear it; the browser stays open so you can try several. The **<** and **>** buttons step through presets.
+- **Lo-Fi presets:** start with **Lo-Fi Tape** (tape saturation with wobble, tape hiss from BITE, a softer COMP and a rolled-off top). Basement Tape, Dusty Breaks, Cassette Kit, Old Sampler and Bedroom Beats go further.
+- **SAVE:** names and saves your settings as one of your presets. They show up under **Yours**. On Mac they're saved in `~/Library/Audio/Presets/McEastland Media Group/HITT`. On Windows they're in your AppData folder under `McEastland Media Group\HITT\Presets`.
+- **ROLL:** picks a random preset and nudges its knobs a little, for a fresh idea.
+- **Locks:** the padlock on a module tile keeps that module as it is while you change presets, ROLL or press MAGIC.
+- **Snapshots A to D:** four sets of settings to flip between while the beat plays. An empty snapshot starts as a copy of what you have. **COPY**, then a letter, pastes your current settings into that snapshot. A small dot marks the ones that hold settings.
+- **UNDO and REDO:** step back and forward through your changes: knobs, presets, ROLL, MAGIC and snapshots.
+
 ### Global tools
+- **INTENSITY:** one knob that turns the whole effect up or down, from 0% to 200%. It scales how hard every module works (punch, squeeze, drive, sub level, air, burst, reverb and density) without touching your settings.
 - **AUTO CAL:** press it, then play your loop. HITT listens for 5 seconds. It then sets the Input so the drums hit the modules at a healthy level, and sets the Output so the processed sound matches your original loudness, with a safety margin on peaks. If no audio arrives, it waits and tells you.
-- **MAGIC:** creates a fresh starting point from what it heard: more than 50 settings across every module, the modes and the chain order. It listens to the balance of low end and top end, how busy the pattern is and how loud it is. For example, a busy hat-heavy loop gets different settings from a sparse 808. Each press gives a new variation. **UNDO** returns to exactly where you were before MAGIC. Play audio first, or run AUTO CAL, so MAGIC has something to analyse.
+- **MAGIC:** creates a fresh starting point from what it heard: more than 50 settings across every module, the modes and the chain order. It listens to the balance of low end and top end, how busy the pattern is and how loud it is. For example, a busy hat-heavy loop gets different settings from a sparse 808. Each press gives a new variation. Locked modules stay as they are. **UNDO** returns to exactly where you were before MAGIC. Play audio first, or run AUTO CAL, so MAGIC has something to analyse.
 - **ZERO LATENCY:** no delay at all. Best while recording or playing live.
 - **LINEAR PHASE:** the band splits and oversampling keep the phase intact, for the cleanest sound when mixing. It adds about 35 ms of delay (1658 samples at 48 kHz), which HITT reports to Live so Live keeps everything in time. Bypassed modules still count toward the delay, so the timing never jumps while you work.
 - **Input / Output:** global trim before and after the whole chain.
 
-Your module order, settings, window size and selected module are saved with your Live set and in Live presets.
+Your module order, settings, snapshots, locks, BITE sample, window size and selected module are saved with your Live set and in Live presets. Sets saved with HITT 0.1 or 0.2 open with their chain order kept, and BITE and VERB added (and off).
 
 ---
 
@@ -160,14 +198,14 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-- **Mac:** Xcode command line tools. For a universal build, add `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. Then run `installer/mac/build_pkg.sh build 0.2.0` to make the .pkg.
-- **Windows:** Visual Studio 2022 with the C++ workload. Use `-G "Visual Studio 17 2022" -A x64`. Then run Inno Setup 6: `iscc /DMyVersion=0.2.0 /DBuildDir=%CD%\build installer\windows\HITT.iss`.
+- **Mac:** Xcode command line tools. For a universal build, add `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. Then run `installer/mac/build_pkg.sh build 0.3.0` to make the .pkg.
+- **Windows:** Visual Studio 2022 with the C++ workload. Use `-G "Visual Studio 17 2022" -A x64`. Then run Inno Setup 6: `iscc /DMyVersion=0.3.0 /DBuildDir=%CD%\build installer\windows\HITT.iss`.
 - **Linux:** the JUCE Linux packages (ALSA, X11, Freetype and fontconfig development headers).
 
 Builds land in `build/HITT_artefacts/Release/` (VST3, AU, Standalone).
 
 ### Tests
-- `build/HittDspTests_artefacts/Release/HittDspTests` runs 98 sound checks. They cover silence, timing alignment in both phase modes, dry/wet blending, each module changing the sound, COMP and SATURATE loudness matching, CLIP never passing the ceiling, SUB adding energy only when kicks are present, mono, odd block sizes, live reordering, CPU use and MAGIC.
+- `build/HittDspTests_artefacts/Release/HittDspTests` runs 177 sound checks. They cover silence, timing alignment in both phase modes, dry/wet blending, each module changing the sound, COMP and SATURATE loudness matching, CLIP never passing the ceiling, SUB adding energy only when kicks are present, BITE firing on snares but not on a clean kick, every VERB space, the reverb's decay time, MASTER MIX at 0% giving back the input, DENSITY holding peaks under 0 dB, the EQ, INTENSITY, the COMP band meters, mono, odd block sizes, live reordering, opening old sessions, CPU use and MAGIC.
 - `build/HittHostTest_artefacts/Release/HittHostTest build/HITT_artefacts/Release/VST3/HITT.vst3` loads the VST3 the way a DAW does, then checks:
   - scanning and instantiation at 44.1, 48 and 96 kHz
   - processing with random automation
@@ -185,7 +223,7 @@ The Mac and Windows installers are built only when you ask, because they use up 
 
 **To make installers:**
 - **Any time:** on GitHub, open the repository's **Actions** tab, choose **Build HITT**, click **Run workflow**, then **Run workflow** again. When it finishes (about half an hour), open the run and download **HITT-mac** and **HITT-windows** under **Artifacts**. Each download is a .zip holding the installer. Artifacts are kept for 30 days.
-- **For a release:** bump the version in `CMakeLists.txt`, then push a tag such as `v0.2.0`. The workflow builds both installers and attaches them to a **Release** with that version number. Releases are kept until you delete them.
+- **For a release:** bump the version in `CMakeLists.txt`, then push a tag such as `v0.3.0`. The workflow builds both installers and attaches them to a **Release** with that version number. Releases are kept until you delete them.
 
 In a private repository, only you (and anyone you add) can see the Actions runs and Releases. To share HITT, download the installers and send the files to your friends, along with [INSTALL.md](INSTALL.md).
 
@@ -223,25 +261,27 @@ Many certificate authorities now issue certificates only on hardware tokens or t
 ---
 
 ## What has been tested
-- **Tested on Linux:** the full build, all 98 sound checks, and all 19 host checks against the built VST3. The plugin screen was checked in the standalone app (drag-to-reorder, tooltips) and with a drum loop playing through it (`HittUiPreview`): all three analyser looks, the switcher, the meters and the module traces.
+- **Tested on Linux (version 0.3.0):** the full build, all 177 sound checks, and all host checks against the built VST3. The plugin screen was checked with a drum loop playing through it (`HittUiPreview`): the eight tiles and their panels, the COMP band meters, the MASTER strip, the preset browser, loading Lo-Fi Tape, ROLL, snapshots and UNDO.
 - **Tested on Mac by Kenny:** the build-and-install script (version 0.1.0) built and installed HITT.
 - **Not yet tested:**
-  - the Windows build-and-install script, and the faster Mac update path in version 0.2.0
-  - the Mac and Windows builds and installers (the GitHub Actions workflow builds them, but it has not run yet)
+  - the Windows build-and-install script
+  - SAVE and LOAD YOUR SAMPLE (they open a dialog, which the Linux test screen can't drive)
+  - the 0.3.0 installers on a Mac or a Windows PC (GitHub builds them, and Kenny installed 0.2.0 from them)
   - the Audio Unit
   - Ableton Live itself
   - code signing and notarization
-  - CPU use on Mac and Windows. On Linux, a full stereo chain at 48 kHz used about 2.5% of one CPU core in Zero Latency mode and about 9.6% in Linear Phase mode.
+  - CPU use on Mac and Windows. On Linux, the full chain of eight at 48 kHz used about 3.6% of one CPU core in Zero Latency mode and about 10% in Linear Phase mode.
 
 ## Project layout
 ```
 CMakeLists.txt            build for VST3, AU, Standalone and tests
-Source/dsp/               the sound engine and the six modules
+Source/dsp/               the sound engine, the eight modules and the MASTER stage
 Source/Magic.h            the MAGIC preset generator
 Source/ParamDefs.h        every parameter, its range and its tooltip
+Source/Presets.h          the factory presets
 Source/PluginProcessor.*  host connection, state, Auto-Cal
 Source/PluginEditor.*     the plugin window
-Source/gui/               knobs, chain strip, analyser and meters, look and feel
+Source/gui/               knobs, chain strip, analyser and meters, preset bar and browser, MASTER strip, look and feel
 Resources/fonts/          the Inter typeface (SIL Open Font License, see OFL.txt)
 Tests/                    sound tests, the DAW-style host test, and HittUiPreview (plays a drum loop through HITT in a window)
 installer/mac/            .pkg builder

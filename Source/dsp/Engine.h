@@ -1,8 +1,8 @@
 #pragma once
-// HITT - the processing engine: six module slots in a user-defined order.
+// HITT - the processing engine: eight module slots in a user-defined order, then the MASTER stage.
 // It has no dependency on the plugin wrapper, so it can be unit tested and
 // run offline (auto-calibration renders a copy of it on a background thread).
-#include "Modules.h"
+#include "BiteVerb.h"
 #include <memory>
 #include <array>
 #include <atomic>
@@ -37,6 +37,23 @@ private:
     float activityState = 0.0f;
 };
 
+/** The MASTER strip: vintage EQ and DENSITY after the chain. The whole-plugin MIX is done by the Engine. */
+class MasterStage
+{
+public:
+    void prepare (double sampleRate);
+    void reset();
+    void process (float* const* ch, int numCh, int n, const MasterParams& p);
+    std::atomic<float> densityGrDb { 0.0f };
+private:
+    double sr = 44100.0;
+    Biquad loCut, lowShelf, highShelf, hiCut;
+    MasterParams last { -1, -1, -1, -99, -99, -1 };
+    bool loOn = false, hiOn = false, eqOn = false;
+    Smoother density;
+    float limEnv = 0, limRel = 0;
+};
+
 /** Running statistics of the incoming audio, used by MAGIC. */
 struct AudioAnalysis
 {
@@ -58,6 +75,7 @@ public:
     bool isLinearPhase() const noexcept { return linear; }
 
     ModuleSlot& getSlot (int index) { return *slots[(size_t) index]; }
+    MasterStage& getMaster() { return master; }
 
     // Meters, safe to read from the UI thread.
     std::atomic<float> inPeak { 0 }, outPeak { 0 }, outRms { 0 };
@@ -77,10 +95,14 @@ private:
     void analyse (float* const* ch, int numCh, int n);
 
     std::array<std::unique_ptr<ModuleSlot>, kNumModules> slots;
-    std::array<int, kNumModules> currentOrder { 0, 1, 2, 3, 4, 5 }, pendingOrder { 0, 1, 2, 3, 4, 5 };
+    std::array<int, kNumModules> currentOrder = EngineParams().order, pendingOrder = EngineParams().order;
+    MasterStage master;
+    IntDelay dryDelay;                       // the untouched input, lined up with the processed sound
+    std::array<std::vector<float>, 2> dryIn; // this block's untouched input
+    Smoother mixSm;
     double sr = 44100.0;
     int maxBlock = 512, nch = 2;
-    bool linear = false, prepared = false;
+    bool linear = false, prepared = false, mixSnap = true;
     Smoother inTrim, outTrim, orderFade;
     int latencyLP = 0;
 

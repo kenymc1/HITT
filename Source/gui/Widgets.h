@@ -38,25 +38,37 @@ void drawGhost (juce::Graphics&, const GhostHistory&, int module, juce::Rectangl
 class Knob final : public juce::Component
 {
 public:
-    Knob (juce::AudioProcessorValueTreeState& s, const std::string& paramId, juce::Colour accent, bool small = false);
+    Knob (juce::AudioProcessorValueTreeState& s, const std::string& paramId, juce::Colour accent, bool small = false,
+          juce::String titleOverride = {}, float titleSize = 0.0f);
     void resized() override;
     void paint (juce::Graphics&) override;
     juce::Slider slider;
 private:
     juce::String title;
     bool isSmall;
+    float titleSize;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
-/** Row of buttons that picks a choice parameter (module character). */
+/** Grid of buttons that picks a choice parameter (module character). */
 class ModeSelector final : public juce::Component
 {
 public:
-    ModeSelector (juce::AudioProcessorValueTreeState& s, const std::string& paramId, juce::Colour accent);
+    ModeSelector (juce::AudioProcessorValueTreeState& s, const std::string& paramId, juce::Colour accent, int columns = 2);
     void resized() override;
+    int rowsNeeded() const { return (buttons.size() + columns - 1) / columns; }
 private:
     juce::OwnedArray<juce::TextButton> buttons;
     std::unique_ptr<juce::ParameterAttachment> attachment;
+    int columns;
+};
+
+/** Small padlock: a locked module keeps its settings while you browse presets, ROLL or press MAGIC. */
+class LockButton final : public juce::Button
+{
+public:
+    LockButton() : juce::Button ("lock") {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
 };
 
 /** Small round power switch. */
@@ -81,18 +93,20 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void setSelected (bool s) { selected = s; repaint(); }
     void setActivity (float a);
+    void refreshLock();
     const int module;
 private:
     HittAudioProcessor& proc;
     const GhostHistory& ghost;
     std::function<void (int)> select;
     PowerButton power;
+    LockButton lock;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach;
     bool selected = false, dragging = false, ghostShown = false;
     float activity = 0.0f;
 };
 
-/** The chain of six tiles. Drag a tile to move it; the order is saved with the session. */
+/** The chain of eight tiles. Drag a tile to move it; the order is saved with the session. */
 class ChainStrip final : public juce::Component, public juce::DragAndDropTarget
 {
 public:
@@ -103,6 +117,7 @@ public:
     void refresh();
     void setSelected (int m);
     void setActivities (const std::array<float, kNumModules>& a);
+    static constexpr int gap = 14;
 
     bool isInterestedInDragSource (const SourceDetails&) override { return true; }
     void itemDragMove (const SourceDetails&) override;
@@ -116,15 +131,28 @@ private:
     int insertIndex = -1;
 };
 
-/** Gain-reduction style meter. */
+/** Block meter. GR hangs down from the top (gain reduction), level rises from the bottom (dB, -60..0),
+    flash lights up on each detected hit. */
 class Meter final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    Meter (juce::String label, juce::Colour c, float maxValue) : name (std::move (label)), colour (c), maxV (maxValue) {}
+    enum class Style { gr, level, flash };
+    Meter (juce::String label, juce::Colour c, float maxValue, Style st = Style::gr)
+        : name (std::move (label)), colour (c), maxV (maxValue), style (st) {}
     void setValue (float v) { if (std::abs (v - value) > 0.02f) { value = v; repaint(); } }
     void paint (juce::Graphics&) override;
 private:
-    juce::String name; juce::Colour colour; float maxV, value = 0.0f;
+    juce::String name; juce::Colour colour; float maxV, value = 0.0f; Style style;
+};
+
+/** COMP's three bands: how much each one is being turned down right now. */
+class BandMeters final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    void setValues (const std::array<float, 3>& v);
+    void paint (juce::Graphics&) override;
+private:
+    std::array<float, 3> values {};
 };
 
 /** Everything for one module: character, drive, its knobs and mix. */
@@ -144,6 +172,12 @@ private:
     std::unique_ptr<Knob> input, mix;
     juce::OwnedArray<Knob> knobs;
     std::unique_ptr<Meter> meter;
+    std::unique_ptr<BandMeters> bands;
+    std::unique_ptr<juce::TextButton> sampleButton;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::String shownSample;
+    int modeRows = 1;
+    static constexpr int leftW = 226;
 };
 
 } // namespace hitt::ui

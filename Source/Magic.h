@@ -15,7 +15,7 @@ struct MagicInput
     float lowRatio = 0.3f;             // share of energy below 150 Hz
     float highRatio = 0.05f;           // share of energy above 5 kHz
     float onsetsPerSec = 2.0f;         // hit density
-    std::array<int, kNumModules> currentOrder { 0, 1, 2, 3, 4, 5 };
+    std::array<int, kNumModules> currentOrder = EngineParams().order;
 };
 
 using ParamValues = std::vector<std::pair<std::string, float>>; // id, plain value
@@ -101,6 +101,24 @@ inline ParamValues generateMagic (const MagicInput& in, uint32_t seed)
     set ("clip_in", around (2 + 3 * spiky, 2, 0, 8));
     set ("clip_mix", 100);
 
+    // BITE: now and then a little crack on the snares
+    const bool wantBite = chance (highs < 0.3f ? 0.35f : 0.15f);
+    set ("bite_on", wantBite ? 1.0f : 0.0f);
+    set ("bite_mode", (float) (chance (0.5f) ? pick (2) : pick (7)));
+    set ("bite_amount", around (20, 12, 5, 50));
+    set ("bite_length", around (60, 30, 20, 150));
+    set ("bite_tone", around (0, 30, -60, 60));
+    set ("bite_trigger", around (-24, 6, -40, -12));
+    set ("bite_width", around (100, 30, 40, 150));
+
+    // VERB: sometimes a short room behind the drums, ducked so the hits stay upfront
+    set ("verb_on", chance (0.3f) ? 1.0f : 0.0f);
+    set ("verb_mode", (float) pick (3));
+    set ("verb_mix", around (18, 8, 6, 35));
+    set ("verb_size", around (45, 20, 10, 80));
+    set ("verb_decay", around (900, 400, 300, 1800));
+    set ("verb_duck", around (50, 20, 20, 90));
+
     // Routing: keep the user's order most of the time, sometimes try a classic alternative
     auto order = in.currentOrder;
     if (chance (0.3f))
@@ -108,11 +126,11 @@ inline ParamValues generateMagic (const MagicInput& in, uint32_t seed)
         auto posOf = [&] (int m) { for (int i = 0; i < kNumModules; ++i) if (order[(size_t) i] == m) return i; return 0; };
         std::swap (order[(size_t) posOf (kSat)], order[(size_t) posOf (kComp)]);
     }
-    // CLIP stays last when MAGIC moves things
+    // CLIP and VERB stay at the end when MAGIC moves things
     {
         std::array<int, kNumModules> o2 {}; int j = 0;
-        for (int m : order) if (m != kClip) o2[(size_t) j++] = m;
-        o2[5] = kClip; order = o2;
+        for (int m : order) if (m != kClip && m != kVerb) o2[(size_t) j++] = m;
+        o2[kNumModules - 2] = kClip; o2[kNumModules - 1] = kVerb; order = o2;
     }
     set ("order", (float) indexFromOrder (order));
     return v;

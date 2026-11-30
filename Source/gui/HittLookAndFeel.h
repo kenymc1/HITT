@@ -16,7 +16,8 @@ namespace col
     inline juce::Colour module (int m)
     {
         static const juce::Colour c[kNumModules] = { juce::Colour (0xffff6b35), juce::Colour (0xff2ec4b6), juce::Colour (0xffe63946),
-                                                     juce::Colour (0xff9b5de5), juce::Colour (0xff4cc9f0), juce::Colour (0xfff7d046) };
+                                                     juce::Colour (0xff9b5de5), juce::Colour (0xff4cc9f0), juce::Colour (0xfff7d046),
+                                                     juce::Colour (214, 214, 232), juce::Colour (132, 214, 92) };
         return c[std::clamp (m, 0, kNumModules - 1)];
     }
 }

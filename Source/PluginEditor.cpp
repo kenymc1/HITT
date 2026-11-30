@@ -3,11 +3,12 @@
 using namespace hitt;
 using namespace hitt::ui;
 
-static const juce::String defaultHint = "Hover over any control to see what it does. Click a module to edit it, drag it to change the order.";
+static const juce::String defaultHint = "Hover over any control to see what it does. Click a module to edit it, drag it to change the order. "
+                                        "The lock keeps a module as it is while you browse presets.";
 
 HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), topDisplay (p),
-      chain (p, [this] (int m) { selectModule (m); }, ghosts)
+    : AudioProcessorEditor (&p), proc (p), topDisplay (p), browser (p), presetBar (p, browser),
+      chain (p, [this] (int m) { selectModule (m); }, ghosts), master (p.apvts)
 {
     setLookAndFeel (&lnf);
     tooltipWindow.setLookAndFeel (&lnf);
@@ -41,8 +42,8 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
         { proc.cancelCalibration(); showMessage ("Auto Cal cancelled."); }
         else proc.startCalibration();
     };
-    magicButton.setTooltip ("MAGIC: builds a fresh set of settings across all six modules, tuned to the audio playing "
-                            "right now. Press again for another idea, or UNDO to go back.");
+    magicButton.setTooltip ("MAGIC: builds a fresh set of settings across all eight modules, tuned to the audio playing "
+                            "right now. Locked modules stay as they are. Press again for another idea, or UNDO to go back.");
     magicButton.setColour (juce::TextButton::buttonColourId, col::gold.withAlpha (0.18f));
     magicButton.setColour (juce::TextButton::textColourOffId, col::gold);
     magicButton.onClick = [this]
@@ -52,19 +53,22 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
         showMessage (heard ? "MAGIC built new settings from your audio. Press again for another take, or UNDO."
                            : "MAGIC built new settings. Play audio while you press it for results tuned to your beat.");
     };
-    undoButton.setTooltip ("Puts back the settings you had before the last MAGIC.");
-    undoButton.onClick = [this] { proc.undoMagic(); showMessage ("Settings from before MAGIC restored."); };
-    for (auto* b : { &calButton, &magicButton, &undoButton }) content.addAndMakeVisible (*b);
+    for (auto* b : { &calButton, &magicButton }) content.addAndMakeVisible (*b);
 
-    inKnob = std::make_unique<Knob> (p.apvts, "in_gain", col::gold, true);
-    outKnob = std::make_unique<Knob> (p.apvts, "out_gain", col::gold, true);
-    content.addAndMakeVisible (*inKnob);
-    content.addAndMakeVisible (*outKnob);
+    intensityKnob = std::make_unique<Knob> (p.apvts, "intensity", col::gold, true, "INTENSITY");
+    inKnob = std::make_unique<Knob> (p.apvts, "in_gain", col::gold.withSaturation (0.25f), true);
+    outKnob = std::make_unique<Knob> (p.apvts, "out_gain", col::gold.withSaturation (0.25f), true);
+    for (auto* k : { intensityKnob.get(), inKnob.get(), outKnob.get() }) content.addAndMakeVisible (*k);
 
     content.addAndMakeVisible (topDisplay);
+    content.addAndMakeVisible (presetBar);
     content.addAndMakeVisible (chain);
     for (int m = 0; m < kNumModules; ++m)
         content.addChildComponent (panels.add (new ModulePanel (p, m, ghosts)));
+    content.addAndMakeVisible (master);
+    content.addChildComponent (browser);
+    presetBar.onMessage = [this] (const juce::String& t) { showMessage (t); };
+    browser.onMessage = [this] (const juce::String& t) { showMessage (t); };
 
     selectModule ((int) p.apvts.state.getProperty ("uiModule", 0));
 
@@ -109,16 +113,19 @@ void HittAudioProcessorEditor::resized()
     if (sizeReady) proc.apvts.state.setProperty ("uiWidth", getWidth(), nullptr);
 
     // layout in design coordinates
-    zeroLatency.setBounds (330, 22, 112, 30);
-    linearPhase.setBounds (446, 22, 112, 30);
+    zeroLatency.setBounds (331, 22, 110, 30);
+    linearPhase.setBounds (447, 22, 110, 30);
     calButton.setBounds (580, 22, 112, 30);
-    magicButton.setBounds (700, 22, 92, 30);
-    undoButton.setBounds (796, 22, 58, 30);
-    inKnob->setBounds (868, 4, 62, 70);
-    outKnob->setBounds (932, 4, 62, 70);
-    topDisplay.setBounds (juce::Rectangle<float> (TopDisplay::originX, TopDisplay::originY, TopDisplay::width, TopDisplay::height).toNearestInt());
-    chain.setBounds (16, 232, designW - 32, 70);
-    for (auto* pnl : panels) pnl->setBounds (16, 310, designW - 32, 300);
+    magicButton.setBounds (700, 22, 90, 30);
+    intensityKnob->setBounds (802, 4, 66, 70);
+    inKnob->setBounds (870, 4, 62, 70);
+    outKnob->setBounds (933, 4, 62, 70);
+    presetBar.setBounds (PresetBar::barX, PresetBar::barY, PresetBar::barW, PresetBar::barH);
+    topDisplay.setBounds (18, 116, (int) TopDisplay::width, (int) TopDisplay::height);
+    chain.setBounds (16, 260, designW - 32, 70);
+    for (auto* pnl : panels) pnl->setBounds (16, 338, 772, 300);
+    master.setBounds (796, 338, 188, 300);
+    browser.setBounds (0, 0, designW, designH);
 }
 
 void HittAudioProcessorEditor::Content::paint (juce::Graphics& g)
@@ -129,13 +136,62 @@ void HittAudioProcessorEditor::Content::paint (juce::Graphics& g)
     g.drawHorizontalLine (76, 16.0f, (float) getWidth() - 16.0f);
 
     // info bar
-    auto bar = juce::Rectangle<int> (16, 624, getWidth() - 32, 28);
+    auto bar = juce::Rectangle<int> (16, infoY, getWidth() - 32, 28);
     g.setColour (col::panel); g.fillRoundedRectangle (bar.toFloat(), 6.0f);
     const bool status = juce::Time::getMillisecondCounterHiRes() < owner.statusUntil;
     g.setColour (status ? col::gold : col::text.withAlpha (0.85f));
     g.setFont (HittLookAndFeel::font (12.5f));
     const auto& text = status ? owner.statusText : (owner.hoverText.isNotEmpty() ? owner.hoverText : defaultHint);
     g.drawFittedText (text, bar.reduced (12, 2), juce::Justification::centredLeft, 2);
+
+    paintBadge (g);
+}
+
+void HittAudioProcessorEditor::Content::paintBadge (juce::Graphics& g)
+{
+    // the maker's badge, centred at the bottom
+    using W = HittLookAndFeel::Weight;
+    const float y = 696.0f;
+    const auto bold = HittLookAndFeel::inter (W::extraBold, 10.0f), med = HittLookAndFeel::inter (W::medium, 10.0f);
+    auto width = [] (const juce::String& t, const juce::Font& f, float tracking)
+    {
+        float w = 0;
+        for (auto ch : t) w += juce::GlyphArrangement::getStringWidth (f, juce::String::charToString (ch)) + tracking;
+        return w - tracking;
+    };
+    const float w1 = width ("McEASTLAND", bold, 1.8f), w2 = width ("MEDIA GROUP", med, 1.8f);
+    const float total = w1 + 7.0f + w2;
+    float x = ((float) getWidth() - total) * 0.5f;
+    const float x0 = x, x1 = x + total;
+
+    auto diamond = [&g] (float cx, float cy)
+    {
+        juce::Path d; d.addQuadrilateral (cx, cy - 3.0f, cx + 3.0f, cy, cx, cy + 3.0f, cx - 3.0f, cy); g.fillPath (d);
+    };
+    g.setColour (juce::Colour (70, 60, 40));
+    g.fillRect (x0 - 128.0f, y, 108.0f, 1.0f);
+    g.fillRect (x1 + 20.0f, y, 108.0f, 1.0f);
+    g.setColour (col::gold);
+    g.fillRect (x0 - 62.0f, y, 42.0f, 1.0f);
+    g.fillRect (x1 + 20.0f, y, 42.0f, 1.0f);
+    diamond (x0 - 14.0f, y + 0.5f);
+    diamond (x1 + 14.0f, y + 0.5f);
+
+    auto draw = [&g, &x, y] (const juce::String& t, const juce::Font& f, float tracking)
+    {
+        g.setFont (f);
+        for (auto ch : t)
+        {
+            const auto s = juce::String::charToString (ch);
+            g.drawSingleLineText (s, juce::roundToInt (x), juce::roundToInt (y + f.getAscent() * 0.5f - 1.0f));
+            x += juce::GlyphArrangement::getStringWidth (f, s) + tracking;
+        }
+    };
+    g.setGradientFill (juce::ColourGradient (juce::Colour (255, 228, 140), 0.0f, y - 6.0f, juce::Colour (225, 140, 10), 0.0f, y + 6.0f, false));
+    draw ("McEASTLAND", bold, 1.8f);
+    x += 7.0f - 1.8f;
+    g.setColour (juce::Colour (170, 170, 182));
+    draw ("MEDIA GROUP", med, 1.8f);
 }
 
 void HittAudioProcessorEditor::Content::paintLogo (juce::Graphics& g)
@@ -183,19 +239,15 @@ void HittAudioProcessorEditor::Content::paintLogo (juce::Graphics& g)
         }
         return x;
     };
+    // DRUM FX PROCESSOR over a gold rule
     g.setColour (juce::Colour (236, 236, 240));
-    spaced ("DRUM PROCESSOR", 136.0f, 17.0f, HittLookAndFeel::inter (W::bold, 10.5f), 1.6f);
-
-    g.setColour (juce::Colour (70, 60, 40));  g.fillRect (136.0f, 35.5f, 180.0f, 1.0f);
-    g.setColour (col::gold);                  g.fillRect (136.0f, 35.5f, 60.0f, 1.0f);
+    const float tagEnd = spaced ("DRUM FX PROCESSOR", 136.0f, 24.0f, HittLookAndFeel::inter (W::bold, 11.0f), 1.8f);
+    const float ruleW = std::max (150.0f, tagEnd - 136.0f);
+    g.setColour (juce::Colour (70, 60, 40));  g.fillRect (136.0f, 43.5f, ruleW, 1.0f);
+    g.setColour (col::gold);                  g.fillRect (136.0f, 43.5f, 64.0f, 1.0f);
     juce::Path diamond;
-    diamond.addQuadrilateral (199.0f, 33.0f, 202.0f, 36.0f, 199.0f, 39.0f, 196.0f, 36.0f);
+    diamond.addQuadrilateral (203.0f, 41.0f, 206.0f, 44.0f, 203.0f, 47.0f, 200.0f, 44.0f);
     g.fillPath (diamond);
-
-    g.setGradientFill (juce::ColourGradient (juce::Colour (255, 228, 140), 0.0f, 44.0f, juce::Colour (225, 140, 10), 0.0f, 56.0f, false));
-    const float x = spaced ("McEASTLAND", 136.0f, 43.0f, HittLookAndFeel::inter (W::extraBold, 10.5f), 1.3f);
-    g.setColour (juce::Colour (170, 170, 182));
-    spaced ("MEDIA GROUP", x + 5.0f, 43.0f, HittLookAndFeel::inter (W::medium, 10.5f), 1.3f);
 }
 
 void HittAudioProcessorEditor::mouseEnter (const juce::MouseEvent& e)
@@ -204,13 +256,13 @@ void HittAudioProcessorEditor::mouseEnter (const juce::MouseEvent& e)
     for (auto* c = e.eventComponent; c != nullptr && c != &content; c = c->getParentComponent())
         if (auto* tc = dynamic_cast<juce::TooltipClient*> (c))
             if ((tip = tc->getTooltip()).isNotEmpty()) break;
-    if (tip != hoverText) { hoverText = tip; content.repaint (0, 620, designW, 40); }
+    if (tip != hoverText) { hoverText = tip; content.repaint (0, infoY - 4, designW, 40); }
 }
 
 void HittAudioProcessorEditor::mouseExit (const juce::MouseEvent& e)
 {
     if (e.eventComponent == &content || ! content.isMouseOverOrDragging (true))
-    { hoverText = {}; content.repaint (0, 620, designW, 40); }
+    { hoverText = {}; content.repaint (0, infoY - 4, designW, 40); }
 }
 
 void HittAudioProcessorEditor::timerCallback()
@@ -235,7 +287,7 @@ void HittAudioProcessorEditor::timerCallback()
     topDisplay.update (level);
     chain.setActivities (act);
     for (auto* pnl : panels) if (pnl->isVisible()) pnl->updateMeter();
-    undoButton.setEnabled (proc.canUndoMagic());
+    presetBar.refresh();
 
     // Auto Cal feedback
     using CS = HittAudioProcessor::CalState;
@@ -254,5 +306,5 @@ void HittAudioProcessorEditor::timerCallback()
         lastCalState = (int) st;
     }
     if (statusUntil > 0.0 && juce::Time::getMillisecondCounterHiRes() > statusUntil)
-    { statusUntil = 0.0; content.repaint (0, 620, designW, 40); }
+    { statusUntil = 0.0; content.repaint (0, infoY - 4, designW, 40); }
 }

@@ -2,6 +2,7 @@
 #include "dsp/Engine.h"
 #include "Magic.h"
 #include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <random>
 
@@ -110,6 +111,8 @@ static EngineParams neutral (bool lp)
     p.air.amount = 0; p.air.width = 0; p.air.smooth = 0;
     p.clip.ceilingDb = 0; p.clip.soft = 0; p.clip.grit = 0; p.clip.sheen = 0;
     p.slot[kSub].on = false;
+    p.bite.amount = 0;
+    p.slot[kVerb].on = false;
     return p;
 }
 
@@ -120,9 +123,19 @@ int main()
     // 1. module order encoding
     {
         bool ok = true;
-        for (int i = 0; i < 720; ++i) if (indexFromOrder (orderFromIndex (i)) != i) ok = false;
-        CHECK (ok, "order index round trip");
-        CHECK (orderFromIndex (0) == (std::array<int, 6> { 0, 1, 2, 3, 4, 5 }), "default order is identity");
+        for (int i = 0; i < kNumOrders; ++i) if (indexFromOrder (orderFromIndex (i)) != i) ok = false;
+        CHECK (ok, "order index round trip (%d orders)", kNumOrders);
+        CHECK (orderFromIndex (0) == (std::array<int, kNumModules> { 0, 1, 2, 3, 4, 5, 6, 7 }), "index 0 is the identity");
+        CHECK (orderFromIndex (defaultOrderIndex()) == EngineParams().order, "default order decodes");
+        // 0.2 sessions: the old order is kept, BITE goes before AIR, VERB at the end
+        CHECK (orderFromIndex (migrateOrderFrom6 (0)) == EngineParams().order, "0.2 default order migrates to the 0.3 default");
+        const auto m = migrateOrderFrom6 (PermutationCode<6>::encode ({ kClip, kAir, kSat, kSub, kComp, kPunch }));
+        CHECK (orderFromIndex (m) == (std::array<int, kNumModules> { kClip, kBite, kAir, kSat, kSub, kComp, kPunch, kVerb }), "0.2 custom order migrates");
+        // INTENSITY at 100% changes nothing
+        EngineParams a, b; applyIntensity (b, 1.0f);
+        CHECK (a.comp.squeeze == b.comp.squeeze && a.sat.edge == b.sat.edge && a.sub.levelDb == b.sub.levelDb, "INTENSITY 100%% is neutral");
+        applyIntensity (b, 2.0f);
+        CHECK (b.comp.squeeze > a.comp.squeeze && b.air.amount > a.air.amount, "INTENSITY 200%% pushes the modules harder");
     }
 
     for (int lp = 0; lp < 2; ++lp)
@@ -238,6 +251,8 @@ int main()
                 case kSub:   p.sub.levelDb = 0; break;
                 case kAir:   p.air.amount = 1; p.air.width = 1; break;
                 case kClip:  p.clip.ceilingDb = -9; break;
+                case kBite:  p.bite.amount = 0.8f; p.bite.triggerDb = -40; break;
+                case kVerb:  p.verb.decaySec = 2.0f; break;
             }
             auto in = makeDrumLoop (kSR, 2.0f);
             auto out = in; render (e, out, p);
@@ -325,6 +340,124 @@ int main()
             CHECK (g2 < 3.0f && falseHits <= 1, "SUB stays quiet without kicks (%+.1f dB, %d false hits)", g2, falseHits);
         }
 
+        // 10b. BITE fires on snares and hats, not on kicks
+        {
+            auto p = neutral (lp); for (auto& s : p.slot) s.on = false;
+            p.slot[kBite].on = true; p.bite.amount = 0.6f; p.bite.triggerDb = -36;
+            auto& bite = static_cast<BiteModule&> (e.getSlot (kBite).getModule());
+            for (int mode = 0; mode < BiteModule::numSources; ++mode)
+            {
+                e.reset(); p.slot[kBite].mode = mode;
+                const int before = bite.triggerCount;
+                auto in = makeDrumLoop (kSR, 2.0f);
+                auto out = in; render (e, out, p);
+                double diff = 0;
+                for (int c = 0; c < 2; ++c)
+                    for (int i = L; i < in.getNumSamples(); ++i) { const double d = out.getSample (c, i) - in.getSample (c, i - L); diff += d * d; }
+                const bool silentSource = mode == BiteModule::userSample;   // nothing loaded yet
+                CHECK (allFinite (out) && (silentSource ? diff < 1e-9 : diff > 1e-3), "BITE source %d adds a burst (%g)", mode, diff);
+                if (mode == 0) std::printf ("  BITE fired %d times on a loop with 8 snare and hat steps per second\n", bite.triggerCount - before);
+                if (mode == 0) CHECK (bite.triggerCount - before >= 8, "BITE fires on the snares and hats (%d)", bite.triggerCount - before);
+            }
+            // a pure kick (a low sine thump) does not fire it
+            e.reset(); p.slot[kBite].mode = 0;
+            const int before = bite.triggerCount;
+            juce::AudioBuffer<float> kick (2, 96000); kick.clear();
+            for (int s = 0; s < 96000; s += 24000)
+                for (int i = 0; i < 12000; ++i)
+                {
+                    const float t = (float) i / (float) kSR;
+                    const float x = 0.7f * std::sin (kTwoPi * 50.0f * t) * std::exp (-t / 0.15f) * std::min (1.0f, t / 0.004f);
+                    kick.setSample (0, s + i, x); kick.setSample (1, s + i, x);
+                }
+            render (e, kick, p);
+            CHECK (bite.triggerCount - before <= 1, "BITE ignores a clean kick (%d hits)", bite.triggerCount - before);
+        }
+
+        // 10c. VERB: every style leaves a tail after the hits, stays finite, and is silent on silence
+        {
+            auto p = neutral (lp); for (auto& s : p.slot) s.on = false;
+            p.slot[kVerb].on = true; p.slot[kVerb].mix = 1.0f; p.verb.decaySec = 1.5f; p.verb.duck = 0.0f;
+            for (int mode = 0; mode < 8; ++mode)
+            {
+                e.reset(); p.slot[kVerb].mode = mode;
+                juce::AudioBuffer<float> b (2, 96000); b.clear();
+                auto loop = makeDrumLoop (kSR, 1.0f);
+                for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, loop, c, 0, 48000);
+                render (e, b, p);
+                double tail = 0; for (int i = 48000 + 4800; i < 96000; ++i) tail += (double) b.getSample (0, i) * b.getSample (0, i);
+                const float tailDb = (float) (10.0 * std::log10 (tail / 43200.0 + 1e-20));
+                std::printf ("  VERB style %d tail %.1f dB, wet peak %.1f dB\n", mode, tailDb, e.getSlot (kVerb).getModule().meterDb.load());
+                CHECK (allFinite (b) && peakDb (b) < 12.0f, "VERB style %d finite", mode);
+                CHECK (mode >= 6 || tailDb > -70.0f, "VERB style %d leaves a tail (%.1f dB)", mode, tailDb);
+            }
+        }
+
+        // 10c2. VERB impulse response: the tail rings at a sensible level and dies at about the DECAY time
+        if (! lp)
+        {
+            VerbModule v; v.prepare (kSR, 512, 2);
+            EngineParams p; p.verb.decaySec = 1.5f; p.verb.duck = 0;
+            const int N = 96000;
+            std::vector<float> l ((size_t) N, 0.f), r ((size_t) N, 0.f); l[0] = r[0] = 1.0f;
+            for (int s0 = 0; s0 < N; s0 += 512) { float* ch[2] = { l.data() + s0, r.data() + s0 }; v.process (ch, 2, std::min (512, N - s0), p, 1); }
+            l[0] -= 1.0f;
+            auto win = [&] (int a) { double en = 0; for (int i = a; i < a + 9600; ++i) en += (double) l[(size_t) i] * l[(size_t) i]; return 10.0 * std::log10 (en + 1e-30); };
+            const double e1 = win (9600), e5 = win (48000);
+            const double rt60 = 60.0 / ((e1 - e5) / 0.8);
+            std::printf ("  VERB impulse: %.1f dB at 200 ms, RT60 about %.2f s (set 1.5 s)\n", e1, rt60);
+            CHECK (e1 > -30.0 && e1 < 6.0, "VERB tail level sensible (%.1f dB)", e1);
+            CHECK (rt60 > 1.0 && rt60 < 2.2, "VERB decay follows DECAY (%.2f s)", rt60);
+        }
+
+        // 10d. MASTER: MIX at 0% gives back the untouched input, lined up in time, with everything pushed
+        {
+            e.reset();
+            EngineParams p; p.linearPhase = lp;
+            for (auto& s : p.slot) s.on = true;
+            p.comp.squeeze = 0.9f; p.master.density = 1.0f; p.master.lowDb = 6; p.inputDb = 6; p.outputDb = -6;
+            p.master.mix = 0.0f;
+            auto in = makeDrumLoop (kSR, 2.0f);
+            auto out = in; render (e, out, p);
+            float maxErr = 0;
+            for (int c = 0; c < 2; ++c)
+                for (int i = L + 1000; i < in.getNumSamples(); ++i)
+                    maxErr = std::max (maxErr, std::abs (out.getSample (c, i) - in.getSample (c, i - L)));
+            CHECK (maxErr < 1.0e-4f, "MASTER MIX 0%% = untouched input delayed by the reported latency (max err %g)", maxErr);
+        }
+
+        // 10e. MASTER: DENSITY keeps peaks under 0 dBFS and makes it louder; EQ shelves move the right end
+        {
+            auto p = neutral (lp); for (auto& s : p.slot) s.on = false;
+            auto in = makeDrumLoop (kSR, 3.0f, 0.0f);
+            e.reset(); auto dry = in; render (e, dry, p);
+            p.master.density = 1.0f;
+            e.reset(); auto dense = in; render (e, dense, p);
+            std::printf ("  DENSITY: level %+.1f dB, peak %.2f dBFS\n", rmsDb (dense, 48000) - rmsDb (dry, 48000), peakDb (dense));
+            CHECK (peakDb (dense) <= 0.05f && rmsDb (dense, 48000) > rmsDb (dry, 48000) + 1.0f, "DENSITY: denser and louder, peaks held under 0 dBFS");
+            p.master.density = 0.0f; p.master.lowDb = 6.0f; p.master.highDb = -6.0f;
+            e.reset(); auto eq = in; render (e, eq, p);
+            const float lo = bandDb (eq, 60, kSR) - bandDb (dry, 60, kSR), hi = bandDb (eq, 16000, kSR) - bandDb (dry, 16000, kSR);
+            std::printf ("  EQ: low shelf %+.1f dB at 60 Hz, high shelf %+.1f dB at 16 kHz\n", lo, hi);
+            CHECK (lo > 3.5f && hi < -4.0f, "EQ shelves boost and cut where they should");
+            p.master.lowDb = 0; p.master.highDb = 0; p.master.loCutHz = 200; p.master.hiCutHz = 3000;
+            e.reset(); auto cut = in; render (e, cut, p);
+            CHECK (bandDb (cut, 50, kSR) < bandDb (dry, 50, kSR) - 12.0f && bandDb (cut, 10000, kSR) < bandDb (dry, 10000, kSR) - 12.0f,
+                   "LO CUT and HI CUT roll off the ends");
+        }
+
+        // 10f. COMP band meters show where it squeezes
+        {
+            e.reset();
+            auto p = neutral (lp); for (auto& s : p.slot) s.on = false;
+            p.slot[kComp].on = true; p.comp.squeeze = 0.8f;
+            auto in = makeDrumLoop (kSR, 1.0f, 0.0f);
+            render (e, in, p);
+            auto& comp = static_cast<CompModule&> (e.getSlot (kComp).getModule());
+            float mx = 0; for (auto& g : comp.bandGr) mx = std::max (mx, g.load());
+            CHECK (mx > 0.5f, "COMP band meters read gain reduction (%.1f dB)", mx);
+        }
+
         // 11. mono works
         {
             Engine m; m.prepare (kSR, 512, 1);
@@ -393,12 +526,12 @@ int main()
                 float mx = it->kind == ParamDef::Choice ? (float) it->choices.size() - 1 : it->kind == ParamDef::Bool ? 1.0f : it->max;
                 float mn = it->kind == ParamDef::Float || it->kind == ParamDef::Int ? it->min : 0.0f;
                 if (v < mn - 1e-3f || v > mx + 1e-3f) { inRange = false; std::printf ("  %s=%g out of range\n", id.c_str(), v); }
-                if (id == "order" && orderFromIndex ((int) v)[5] != kClip) inRange = false;
+                if (id == "order" && (orderFromIndex ((int) v)[6] != kClip || orderFromIndex ((int) v)[7] != kVerb)) inRange = false;
             }
         }
         std::printf ("MAGIC sets %zu parameters, %zu parameters total\n", count, defs.size());
         CHECK (known, "MAGIC uses real parameter ids");
-        CHECK (inRange, "MAGIC values within range, CLIP kept last");
+        CHECK (inRange, "MAGIC values within range, CLIP and VERB kept at the end");
         CHECK (count > 50, "MAGIC covers more than 50 parameters");
         // steered by audio: a thin loop is more likely to get SUB
         int subThin = 0, subFat = 0;
