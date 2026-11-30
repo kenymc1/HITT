@@ -1,0 +1,56 @@
+#pragma once
+#include "PluginProcessor.h"
+#include "gui/Widgets.h"
+#include "gui/TopDisplay.h"
+
+class HittAudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                       public juce::DragAndDropContainer,
+                                       private juce::Timer
+{
+public:
+    explicit HittAudioProcessorEditor (HittAudioProcessor&);
+    ~HittAudioProcessorEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseEnter (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+    static constexpr int designW = 1000, designH = 660;
+
+private:
+    class Content final : public juce::Component
+    {
+    public:
+        explicit Content (HittAudioProcessorEditor& e) : owner (e) {}
+        void paint (juce::Graphics&) override;
+        void paintLogo (juce::Graphics&);
+        HittAudioProcessorEditor& owner;
+    };
+
+    void timerCallback() override;
+    void selectModule (int m);
+    void showMessage (const juce::String& text, double seconds = 6.0);
+
+    HittAudioProcessor& proc;
+    hitt::ui::HittLookAndFeel lnf;
+    Content content { *this };
+
+    juce::TextButton zeroLatency { "ZERO LATENCY" }, linearPhase { "LINEAR PHASE" };
+    std::unique_ptr<juce::ParameterAttachment> qualityAttach;
+    juce::TextButton calButton { "AUTO CAL" }, magicButton { "MAGIC" }, undoButton { "UNDO" };
+    std::unique_ptr<hitt::ui::Knob> inKnob, outKnob;
+    hitt::ui::GhostHistory ghosts;
+    hitt::ui::TopDisplay topDisplay;
+    hitt::ui::ChainStrip chain;
+    juce::OwnedArray<hitt::ui::ModulePanel> panels;
+    juce::TooltipWindow tooltipWindow { this, 700 };
+
+    int selected = 0;
+    juce::String hoverText, statusText;
+    double statusUntil = 0.0;
+    int lastCalState = -1;
+    bool sizeReady = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HittAudioProcessorEditor)
+};
