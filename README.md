@@ -6,7 +6,7 @@ Nine modules run in a chain you can reorder: **PITCH, PUNCH, COMP, SATURATE, SUB
 
 ![HITT](docs/hitt-screen.png)
 
-Version 0.4.0. See [What has been tested](#what-has-been-tested) before you rely on a build.
+Version 0.4.1. See [What has been tested](#what-has-been-tested) before you rely on a build.
 
 ---
 
@@ -17,8 +17,8 @@ These two scripts build HITT on your own computer and install it. The first run 
 ### Mac
 1. **Install Apple's Command Line Tools** (free, one time). Open **Terminal** (in Applications > Utilities), paste `xcode-select --install`, press Return, and click **Install** in the window that appears. Wait for it to finish. If Terminal says they're already installed, that's fine.
 2. **Install CMake** (free, one time). Go to cmake.org/download, download the **macOS Universal .dmg**, open it and drag **CMake** into Applications.
-3. **Unzip HITT.** Double-click `HITT-0.4.0-source.zip` in your Downloads. You get a folder called `drum-plugin`.
-4. **Run the installer script.** In the `drum-plugin` folder, double-click **Install HITT - Mac.command**. Terminal opens and builds HITT. The first run takes about 10 to 20 minutes. It ends with "HITT 0.4.0 is installed".
+3. **Unzip HITT.** Double-click `HITT-0.4.1-source.zip` in your Downloads. You get a folder called `drum-plugin`.
+4. **Run the installer script.** In the `drum-plugin` folder, double-click **Install HITT - Mac.command**. Terminal opens and builds HITT. The first run takes about 10 to 20 minutes. It ends with "HITT 0.4.1 is installed".
    - The first time you open a newly downloaded copy, macOS may say it can't verify the file. Right-click it and choose **Open**, then **Open** again. On macOS 15 (Sequoia) or later, click **Done**, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to the message about the file, then confirm.
    - If double-clicking doesn't work, use Terminal instead: type `bash ` (with a space after it), drag the file into the Terminal window and press Return.
 5. **Turn it on in Live.** Open **Live > Settings > Plug-Ins**, turn on **Use VST3 Plug-in System Folders** (and **Use Audio Units** if you like), then click **Rescan**. HITT shows up under **Plug-Ins > VST3 > McEastland Media Group**.
@@ -28,7 +28,7 @@ These two scripts build HITT on your own computer and install it. The first run 
 Because HITT is built on your own Mac, macOS doesn't ask you to approve the plugin itself. The script installs it for your user account only, so it doesn't ask for your password either. To uninstall, delete `HITT.vst3` from `~/Library/Audio/Plug-Ins/VST3`, `HITT.component` from `~/Library/Audio/Plug-Ins/Components`, `HITT.app` from `~/Applications`, and the `HITT` folder in `~/Library/Application Support`.
 
 ### Windows
-1. Unzip `HITT-0.4.0-source.zip`. Right-click it and choose **Extract All**, because the script can't run from inside the zip.
+1. Unzip `HITT-0.4.1-source.zip`. Right-click it and choose **Extract All**, because the script can't run from inside the zip.
 2. Install **Visual Studio Community** (free) from visualstudio.microsoft.com. During setup, tick the **Desktop development with C++** workload.
 3. In the `drum-plugin` folder, double-click **Install HITT - Windows.bat**. If Windows warns about it, choose **More info > Run anyway**. Then allow administrator access, which it needs to put the plugin in `C:\Program Files\Common Files\VST3`.
 4. If it says git is missing, install Git for Windows from git-scm.com and run the script again.
@@ -43,7 +43,7 @@ The short version for friends is in [INSTALL.md](INSTALL.md).
 ### Mac (macOS 11 or later, Apple Silicon and Intel)
 These steps are for the .pkg installer that GitHub builds (see [Automatic builds](#automatic-builds-github-actions)).
 
-1. Open `HITT-0.4.0-mac.pkg` and follow the installer. You can choose any of the three parts:
+1. Open `HITT-0.4.1-mac.pkg` and follow the installer. You can choose any of the three parts:
    - **VST3** goes to `/Library/Audio/Plug-Ins/VST3/HITT.vst3`
    - **Audio Unit** goes to `/Library/Audio/Plug-Ins/Components/HITT.component`
    - **Standalone app** goes to `/Applications/HITT.app`
@@ -53,7 +53,7 @@ These steps are for the .pkg installer that GitHub builds (see [Automatic builds
 ### Windows (10 or 11, 64-bit)
 These steps are for the installer that GitHub builds.
 
-1. Run `HITT-0.4.0-windows.exe`.
+1. Run `HITT-0.4.1-windows.exe`.
 2. The VST3 goes to `C:\Program Files\Common Files\VST3\HITT.vst3`, which is the folder every DAW scans. The standalone app goes to `C:\Program Files\McEastland Media Group\HITT\HITT.exe`.
 3. If the installer isn't code-signed, Windows SmartScreen may warn you. Choose **More info > Run anyway**.
 
@@ -217,8 +217,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-- **Mac:** Xcode command line tools. For a universal build, add `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. Then run `installer/mac/build_pkg.sh build 0.4.0` to make the .pkg.
-- **Windows:** Visual Studio 2022 with the C++ workload. Use `-G "Visual Studio 17 2022" -A x64`. Then run Inno Setup 6: `iscc /DMyVersion=0.4.0 /DBuildDir=%CD%\build installer\windows\HITT.iss`.
+- **Mac:** Xcode command line tools. For a universal build, add `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. Then run `installer/mac/build_pkg.sh build 0.4.1` to make the .pkg.
+- **Windows:** Visual Studio 2022 with the C++ workload. Use `-G "Visual Studio 17 2022" -A x64`. Then run Inno Setup 6: `iscc /DMyVersion=0.4.1 /DBuildDir=%CD%\build installer\windows\HITT.iss`.
 - **Linux:** the JUCE Linux packages (ALSA, X11, Freetype and fontconfig development headers).
 
 Builds land in `build/HITT_artefacts/Release/` (VST3, AU, Standalone).
@@ -242,7 +242,7 @@ The Mac and Windows installers are built only when you ask, because they use up 
 
 **To make installers:**
 - **Any time:** on GitHub, open the repository's **Actions** tab, choose **Build HITT**, click **Run workflow**, then **Run workflow** again. When it finishes (about half an hour), open the run and download **HITT-mac** and **HITT-windows** under **Artifacts**. Each download is a .zip holding the installer. Artifacts are kept for 30 days.
-- **For a release:** bump the version in `CMakeLists.txt`, then push a tag such as `v0.4.0`. The workflow builds both installers and attaches them to a **Release** with that version number. Releases are kept until you delete them.
+- **For a release:** bump the version in `CMakeLists.txt`, then push a tag such as `v0.4.1`. The workflow builds both installers and attaches them to a **Release** with that version number. Releases are kept until you delete them.
 
 In a private repository, only you (and anyone you add) can see the Actions runs and Releases. To share HITT, download the installers and send the files to your friends, along with [INSTALL.md](INSTALL.md).
 
@@ -281,13 +281,14 @@ Many certificate authorities now issue certificates only on hardware tokens or t
 
 ## What has been tested
 - **Tested on Linux (version 0.4.0):** the full build, all 213 sound checks (including PITCH landing on the new pitch in every mode, attacks staying within 1 ms when tuning down, FOCUS on hits and on tails, COMP Upward and Up + Down lifting the tails, SUB Growl, DENSITY 1x, 2x and 4x, and the GROOVE follower), and all host checks against the built VST3. The plugin screen was checked with a drum loop playing through it (`HittUiPreview`): the nine tiles and their panels, PITCH, FOCUS, dragging GROOVE and LFO onto knobs, the right-click MOVE menu, UNDO taking a MOVE back off, the COMP band meters lifting in green, and the DENSITY stages.
+- **App icon (0.4.1):** the HITT logo is now the icon of the standalone app on Mac and Windows, and of the Windows installer. It was checked in the built Linux app; it has not been seen on a Mac or a Windows PC yet.
 - **Tested earlier on Linux (version 0.3.0):** the preset browser, loading Lo-Fi Tape, ROLL and snapshots.
 - **Tested by Kenny in Ableton Live on a Mac:** the 0.3.0 installer, at about 3% CPU.
 - **Tested on Mac by Kenny:** the build-and-install script (version 0.1.0) built and installed HITT.
 - **Not yet tested:**
   - the Windows build-and-install script
   - SAVE and LOAD YOUR SAMPLE (they open a dialog, which the Linux test screen can't drive)
-  - the 0.4.0 installers on a Mac or a Windows PC (GitHub builds them)
+  - the 0.4.1 installers on a Mac or a Windows PC (GitHub builds them)
   - PITCH and MOVE inside Live, including the LFO locking to Live's tempo while the song plays
   - the Audio Unit
   - code signing and notarization

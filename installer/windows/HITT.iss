@@ -1,8 +1,8 @@
 ; Inno Setup script for HITT (Windows 10/11, 64-bit).
-; Build: iscc /DMyVersion=0.4.0 /DBuildDir=C:\path\to\build installer\windows\HITT.iss
+; Build: iscc /DMyVersion=0.4.1 /DBuildDir=C:\path\to\build installer\windows\HITT.iss
 
 #ifndef MyVersion
-  #define MyVersion "0.4.0"
+  #define MyVersion "0.4.1"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\..\build"
@@ -26,6 +26,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=HITT
+SetupIconFile=hitt.ico
+UninstallDisplayIcon={app}\HITT.exe
 
 [Types]
 Name: "full"; Description: "VST3 plugin and standalone app"
