@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HITT VERSION 0.4.1 LANGUAGES C CXX)
+project(HITT VERSION 0.4.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,7 +31,7 @@ endif()
 
 juce_add_plugin(HITT
     PRODUCT_NAME "HITT"
-    COMPANY_NAME "McEastland Media Group"
+    COMPANY_NAME "McEastlandAudio"
     BUNDLE_ID com.mceastlandmedia.hitt
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon/hitt-icon.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon/hitt-icon.png"
@@ -49,6 +49,7 @@ juce_add_plugin(HITT
 
 # Inter typeface (SIL Open Font License, see Resources/fonts/OFL.txt), embedded so HITT looks the same on every computer.
 juce_add_binary_data(HittFonts SOURCES
+    Resources/fonts/Inter-Light.otf
     Resources/fonts/Inter-Regular.otf
     Resources/fonts/Inter-Medium.otf
     Resources/fonts/Inter-Bold.otf

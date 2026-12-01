@@ -22,7 +22,7 @@ HittLookAndFeel::HittLookAndFeel()
 
 juce::Typeface::Ptr HittLookAndFeel::typeface (Weight w)
 {
-    static juce::Typeface::Ptr faces[5];
+    static juce::Typeface::Ptr faces[6];
     auto& f = faces[(int) w];
     if (f == nullptr)
     {
@@ -33,6 +33,7 @@ juce::Typeface::Ptr HittLookAndFeel::typeface (Weight w)
             case Weight::bold:         f = juce::Typeface::createSystemTypefaceFor (BinaryData::InterBold_otf, BinaryData::InterBold_otfSize); break;
             case Weight::extraBold:    f = juce::Typeface::createSystemTypefaceFor (BinaryData::InterExtraBold_otf, BinaryData::InterExtraBold_otfSize); break;
             case Weight::displayBlack: f = juce::Typeface::createSystemTypefaceFor (BinaryData::InterDisplayBlack_otf, BinaryData::InterDisplayBlack_otfSize); break;
+            case Weight::light:        f = juce::Typeface::createSystemTypefaceFor (BinaryData::InterLight_otf, BinaryData::InterLight_otfSize); break;
         }
     }
     return f;

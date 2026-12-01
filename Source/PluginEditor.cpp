@@ -154,49 +154,37 @@ void HittAudioProcessorEditor::Content::paint (juce::Graphics& g)
 
 void HittAudioProcessorEditor::Content::paintBadge (juce::Graphics& g)
 {
-    // the maker's badge, centred at the bottom
+    // the McEastlandAudio logo (style C), centred at the bottom: McEastland bold in gold, Audio light,
+    // one word, with one-colour level bars on each side that shrink outward
     using W = HittLookAndFeel::Weight;
-    const float y = 756.0f;
-    const auto bold = HittLookAndFeel::inter (W::extraBold, 10.0f), med = HittLookAndFeel::inter (W::medium, 10.0f);
-    auto width = [] (const juce::String& t, const juce::Font& f, float tracking)
-    {
-        float w = 0;
-        for (auto ch : t) w += juce::GlyphArrangement::getStringWidth (f, juce::String::charToString (ch)) + tracking;
-        return w - tracking;
-    };
-    const float w1 = width ("McEASTLAND", bold, 1.8f), w2 = width ("MEDIA GROUP", med, 1.8f);
-    const float total = w1 + 7.0f + w2;
-    float x = ((float) getWidth() - total) * 0.5f;
-    const float x0 = x, x1 = x + total;
+    const float cx = (float) getWidth() * 0.5f, cy = 756.0f, h = 9.5f;
+    const auto fb = HittLookAndFeel::inter (W::extraBold, h * 1.38f), fl = HittLookAndFeel::inter (W::light, h * 1.38f);
+    const float w1 = juce::GlyphArrangement::getStringWidth (fb, "McEastland");
+    const float w2 = juce::GlyphArrangement::getStringWidth (fl, "Audio");
+    const float tw = w1 + w2, x = cx - tw * 0.5f;
+    const float base = cy + fb.getAscent() * 0.36f;
+    g.setGradientFill (juce::ColourGradient (juce::Colour (255, 228, 140), 0.0f, cy - 6.0f, juce::Colour (225, 140, 10), 0.0f, cy + 6.0f, false));
+    g.setFont (fb);
+    g.drawSingleLineText ("McEastland", juce::roundToInt (x), juce::roundToInt (base));
+    g.setColour (juce::Colour (196, 196, 206));
+    g.setFont (fl);
+    g.drawSingleLineText ("Audio", juce::roundToInt (x + w1), juce::roundToInt (base));
 
-    auto diamond = [&g] (float cx, float cy)
-    {
-        juce::Path d; d.addQuadrilateral (cx, cy - 3.0f, cx + 3.0f, cy, cx, cy + 3.0f, cx - 3.0f, cy); g.fillPath (d);
-    };
-    g.setColour (juce::Colour (70, 60, 40));
-    g.fillRect (x0 - 128.0f, y, 108.0f, 1.0f);
-    g.fillRect (x1 + 20.0f, y, 108.0f, 1.0f);
-    g.setColour (col::gold);
-    g.fillRect (x0 - 62.0f, y, 42.0f, 1.0f);
-    g.fillRect (x1 + 20.0f, y, 42.0f, 1.0f);
-    diamond (x0 - 14.0f, y + 0.5f);
-    diamond (x1 + 14.0f, y + 0.5f);
-
-    auto draw = [&g, &x, y] (const juce::String& t, const juce::Font& f, float tracking)
-    {
-        g.setFont (f);
-        for (auto ch : t)
+    static const float heights[] = { 1.0f, 0.8f, 0.66f, 0.92f, 0.55f, 0.7f, 0.42f };   // nearest the word first
+    const float bw = h * 0.22f, gap = h * 0.2f, pad = h * 0.55f, mh = h * 1.15f;
+    const juce::Colour bright (255, 214, 110), deep (150, 88, 6);
+    for (int side = -1; side <= 1; side += 2)
+        for (int i = 0; i < 7; ++i)
         {
-            const auto s = juce::String::charToString (ch);
-            g.drawSingleLineText (s, juce::roundToInt (x), juce::roundToInt (y + f.getAscent() * 0.5f - 1.0f));
-            x += juce::GlyphArrangement::getStringWidth (f, s) + tracking;
+            const float hh = heights[i] * mh * (1.0f - 0.06f * (float) i);
+            const float xc = side < 0 ? cx - tw * 0.5f - pad - (float) i * (bw + gap) - bw * 0.5f
+                                      : cx + tw * 0.5f + pad + (float) i * (bw + gap) + bw * 0.5f;
+            const float fade = 1.0f - 0.1f * (float) i;
+            juce::ColourGradient gr (deep.withMultipliedAlpha (fade), xc, cy - mh * 0.5f, deep.withMultipliedAlpha (fade), xc, cy + mh * 0.5f, false);
+            gr.addColour (0.5, bright.withMultipliedAlpha (fade));
+            g.setGradientFill (gr);
+            g.fillRect (xc - bw * 0.5f, cy - hh * 0.5f, bw, hh);
         }
-    };
-    g.setGradientFill (juce::ColourGradient (juce::Colour (255, 228, 140), 0.0f, y - 6.0f, juce::Colour (225, 140, 10), 0.0f, y + 6.0f, false));
-    draw ("McEASTLAND", bold, 1.8f);
-    x += 7.0f - 1.8f;
-    g.setColour (juce::Colour (170, 170, 182));
-    draw ("MEDIA GROUP", med, 1.8f);
 }
 
 void HittAudioProcessorEditor::Content::paintLogo (juce::Graphics& g)
@@ -232,7 +220,7 @@ void HittAudioProcessorEditor::Content::paintLogo (juce::Graphics& g)
     g.setColour (juce::Colour (255, 248, 220));
     g.fillPath (lit);
 
-    // DRUM PROCESSOR, a gold rule, and McEASTLAND MEDIA GROUP
+    // DRUM FX PROCESSOR and a gold rule
     auto spaced = [&g] (const juce::String& text, float x, float y, const juce::Font& fnt, float tracking)
     {
         g.setFont (fnt);

@@ -1,8 +1,8 @@
 ; Inno Setup script for HITT (Windows 10/11, 64-bit).
-; Build: iscc /DMyVersion=0.4.1 /DBuildDir=C:\path\to\build installer\windows\HITT.iss
+; Build: iscc /DMyVersion=0.4.2 /DBuildDir=C:\path\to\build installer\windows\HITT.iss
 
 #ifndef MyVersion
-  #define MyVersion "0.4.1"
+  #define MyVersion "0.4.2"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\..\build"
@@ -13,8 +13,8 @@
 AppId={{6F1D2A44-9C3B-4E8A-B7D1-48A1E2C9F001}
 AppName=HITT
 AppVersion={#MyVersion}
-AppPublisher=McEastland Media Group
-DefaultDirName={autopf}\McEastland Media Group\HITT
+AppPublisher=McEastlandAudio
+DefaultDirName={autopf}\McEastlandAudio\HITT
 DefaultGroupName=HITT
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible

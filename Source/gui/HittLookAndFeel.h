@@ -44,7 +44,7 @@ public:
     static juce::Font font (float size, bool bold = false);
 
     /** Inter at a given em size (point height), for the header, analyser and meters. */
-    enum class Weight { regular, medium, bold, extraBold, displayBlack };
+    enum class Weight { regular, medium, bold, extraBold, displayBlack, light };
     static juce::Font inter (Weight w, float emSize, float tracking = 0.0f);
     static juce::Typeface::Ptr typeface (Weight w);
 };

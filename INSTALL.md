@@ -1,14 +1,14 @@
 # Installing HITT
 
-HITT is a drum processor plugin by McEastland Media Group. It works in Ableton Live and most other music apps (VST3), in Logic and GarageBand on Mac (Audio Unit), and as its own app.
+HITT is a drum processor plugin by McEastlandAudio. It works in Ableton Live and most other music apps (VST3), in Logic and GarageBand on Mac (Audio Unit), and as its own app.
 
 This copy of HITT isn't signed by Apple or Microsoft yet, so your computer will warn you once before it installs. The steps below get you past that.
 
 ## Mac (macOS 11 or later, Apple Silicon or Intel)
 
-1. Double-click **HITT-0.4.1-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
+1. Double-click **HITT-0.4.2-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
 2. macOS says it can't check the file for malware. That's because it isn't signed yet. Click **Done** (or **OK**).
-3. Open **System Settings > Privacy & Security**. Scroll down to the message about HITT-0.4.1-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
+3. Open **System Settings > Privacy & Security**. Scroll down to the message about HITT-0.4.2-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
    - On macOS 14 (Sonoma) or older, you can instead right-click the .pkg, choose **Open**, then click **Open**.
 4. Follow the installer. It installs:
    - **VST3:** for Ableton Live and most music apps
@@ -17,7 +17,7 @@ This copy of HITT isn't signed by Apple or Microsoft yet, so your computer will 
 
 ## Windows (10 or 11, 64-bit)
 
-1. Double-click **HITT-0.4.1-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
+1. Double-click **HITT-0.4.2-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
    - Your web browser may warn about the download first. Choose **Keep** (in Edge, click **...** then **Keep**, then **Show more > Keep anyway**).
 2. Windows shows **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
 3. Click **Yes** when Windows asks for permission, then follow the installer. The plugin goes to `C:\Program Files\Common Files\VST3`, the folder every music app checks.
@@ -26,9 +26,9 @@ This copy of HITT isn't signed by Apple or Microsoft yet, so your computer will 
 
 1. Open Live's settings: **Live > Settings** on Mac, or **Options > Preferences** on Windows. Then go to **Plug-Ins**.
 2. Turn on **Use VST3 Plug-in System Folders**, then click **Rescan**.
-3. HITT is in the Browser under **Plug-Ins > VST3 > McEastland Media Group**. Drag it onto a drum track, a kick, an 808 or your drum bus.
+3. HITT is in the Browser under **Plug-Ins > VST3 > McEastlandAudio**. Drag it onto a drum track, a kick, an 808 or your drum bus.
 
-In Logic or GarageBand, HITT is under **Audio Units > McEastland Media Group**.
+In Logic or GarageBand, HITT is under **Audio Units > McEastlandAudio**.
 
 ## Updating
 

@@ -374,10 +374,16 @@ void HittAudioProcessor::redo()
 juce::File HittAudioProcessor::presetFolder()
 {
    #if JUCE_MAC
-    return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Presets/McEastland Media Group/HITT");
+    const auto root = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Presets");
+    const auto folder = root.getChildFile ("McEastlandAudio/HITT"), old = root.getChildFile ("McEastland Media Group/HITT");
    #else
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("McEastland Media Group/HITT/Presets");
+    const auto root = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+    const auto folder = root.getChildFile ("McEastlandAudio/HITT/Presets"), old = root.getChildFile ("McEastland Media Group/HITT/Presets");
    #endif
+    // presets saved before the McEastlandAudio name are copied over once, so nobody loses them
+    if (! folder.isDirectory() && old.isDirectory())
+        old.copyDirectoryTo (folder);
+    return folder;
 }
 
 void HittAudioProcessor::refreshUserPresets()

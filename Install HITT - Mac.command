@@ -73,7 +73,7 @@ HITT $VERSION is installed:
   App:         ~/Applications/HITT.app
 
 In Ableton Live: Settings > Plug-Ins > turn on "Use VST3 Plug-in System Folders", then click Rescan.
-HITT appears under Plug-Ins > VST3 > McEastland Media Group.
+HITT appears under Plug-Ins > VST3 > McEastlandAudio.
 If Live was open while you updated, close it and open it again so it loads the new version.
 
 Press Return to close.

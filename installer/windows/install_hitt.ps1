@@ -40,11 +40,13 @@ if ($LASTEXITCODE -ne 0) { Fail "the build failed (see the messages above)." }
 $art = Join-Path $root "build-win\HITT_artefacts\Release"
 Step "Installing"
 $vst3Dir = Join-Path ${env:CommonProgramFiles} "VST3"
-$appDir  = Join-Path $env:ProgramFiles "McEastland Media Group\HITT"
+$appDir  = Join-Path $env:ProgramFiles "McEastlandAudio\HITT"
 New-Item -ItemType Directory -Force -Path $vst3Dir, $appDir | Out-Null
 Remove-Item -Recurse -Force (Join-Path $vst3Dir "HITT.vst3") -ErrorAction SilentlyContinue
 Copy-Item -Recurse (Join-Path $art "VST3\HITT.vst3") $vst3Dir
 Copy-Item -Force (Join-Path $art "Standalone\HITT.exe") $appDir
+# HITT 0.4.1 and older installed the app under the old company name
+Remove-Item -Force (Join-Path $env:ProgramFiles "McEastland Media Group\HITT\HITT.exe") -ErrorAction SilentlyContinue
 
 Write-Host @"
 
@@ -53,6 +55,6 @@ HITT is installed:
   App:  $appDir\HITT.exe
 
 In Ableton Live: Options > Preferences > Plug-Ins > turn on "Use VST3 Plug-in System Folders", then click Rescan.
-HITT appears under Plug-Ins > VST3 > McEastland Media Group.
+HITT appears under Plug-Ins > VST3 > McEastlandAudio.
 "@ -ForegroundColor Green
 Read-Host "`nPress Enter to close"
