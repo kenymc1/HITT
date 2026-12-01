@@ -76,8 +76,14 @@ void Knob::enableMove (HittAudioProcessor& p)
 {
     if (! HittAudioProcessor::canBeMoved (id)) return;
     proc = &p;
-    slider.onPopup = [this] { showMoveMenu(); };
+    enableMidi (p);
     refreshMove();
+}
+
+void Knob::enableMidi (HittAudioProcessor& p)
+{
+    midiProc = &p;
+    slider.onPopup = [this] { showMenu(); };
 }
 
 void Knob::paintOverChildren (juce::Graphics& g)
@@ -157,16 +163,25 @@ void Knob::itemDropped (const SourceDetails& d)
     repaint();
 }
 
-void Knob::showMoveMenu()
+void Knob::showMenu()
 {
-    if (proc == nullptr) return;
-    const int k = proc->findMove (id);
+    if (midiProc == nullptr) return;
+    const int k = proc != nullptr ? proc->findMove (id) : -1;
     const int src = k >= 0 ? proc->getMove (k).source : -1;
     const float depth = k >= 0 ? proc->getMove (k).depth : 0.0f;
     juce::PopupMenu m;
-    m.addSectionHeader ("MOVE  " + title);
-    m.addItem (1, "Move with GROOVE (follows your hits)", true, src == HittAudioProcessor::moveGroove);
-    m.addItem (2, "Move with LFO (in time with the song)", true, src == HittAudioProcessor::moveLfo);
+    // MIDI learn first, so a controller knob is one click away
+    const auto mapped = midiProc->midiLabel (id);
+    m.addSectionHeader ("MIDI  " + title);
+    if (midiProc->learningParam() == id) m.addItem (6, "Cancel MIDI Learn");
+    else m.addItem (4, mapped.isEmpty() ? "MIDI Learn" : "MIDI Learn again");
+    if (mapped.isNotEmpty()) m.addItem (5, "Forget MIDI (" + mapped + ")");
+    if (proc != nullptr)
+    {
+        m.addSectionHeader ("MOVE  " + title);
+        m.addItem (1, "Move with GROOVE (follows your hits)", true, src == HittAudioProcessor::moveGroove);
+        m.addItem (2, "Move with LFO (in time with the song)", true, src == HittAudioProcessor::moveLfo);
+    }
     if (k >= 0)
     {
         juce::PopupMenu dm;
@@ -179,7 +194,24 @@ void Knob::showMoveMenu()
     juce::Component::SafePointer<Knob> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&slider), [safe] (int r)
     {
-        if (safe == nullptr || safe->proc == nullptr || r == 0) return;
+        if (safe == nullptr || safe->midiProc == nullptr || r == 0) return;
+        if (r >= 4 && r <= 6)
+        {
+            auto& mp = *safe->midiProc;
+            if (r == 4)
+            {
+                mp.startMidiLearn (safe->id);
+                if (safe->onMessage) safe->onMessage ("MIDI LEARN: move a knob or fader on your controller to take over " + safe->title + ".");
+            }
+            else if (r == 5)
+            {
+                mp.forgetMidi (safe->id);
+                if (safe->onMessage) safe->onMessage (safe->title + " no longer follows your controller.");
+            }
+            else mp.cancelMidiLearn();
+            return;
+        }
+        if (safe->proc == nullptr) return;
         auto& p = *safe->proc;
         if (r == 1 || r == 2)
         {

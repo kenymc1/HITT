@@ -23,7 +23,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 8.0; }
@@ -78,6 +78,21 @@ public:
     void undo();
     void redo();
 
+    // ---- MIDI learn: right-click a knob, move a knob on your controller
+    /** The next CC that arrives drives this parameter. */
+    void startMidiLearn (const std::string& id);
+    void cancelMidiLearn() { learnParam.store (-1); }
+    void forgetMidi (const std::string& id);
+    /** "CC 21, channel 1", or empty when nothing drives it. */
+    juce::String midiLabel (const std::string& id) const;
+    /** The parameter waiting for a CC, or empty. */
+    std::string learningParam() const;
+    /** Goes up by one each time a CC is learned, so the screen can say so. */
+    int learnCount() const { return learnSerial.load(); }
+    std::string lastLearned() const;
+    juce::ValueTree midiMapTree() const;
+    void loadMidiMap (const juce::ValueTree&);
+
     // ---- MOVE: GROOVE and LFO, dragged onto knobs
     static constexpr int maxMoves = 8;
     enum MoveSource { moveGroove = 0, moveLfo = 1 };
@@ -128,6 +143,10 @@ private:
     void handleAsyncUpdate() override;
     void timerCallback() override;
     void runCalibrationAnalysis();
+    void handleMidi (const juce::MidiBuffer&);
+    static constexpr int numCcSlots = 16 * 128;
+    std::array<std::atomic<int>, numCcSlots> ccMap;
+    std::atomic<int> learnParam { -1 }, lastLearnedParam { -1 }, learnSerial { 0 };
 
     using Values = std::vector<float>;   // every parameter's plain value, in paramDefs() order
     Values captureValues() const;

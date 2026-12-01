@@ -4,7 +4,7 @@ name: Build HITT
 # and macOS minutes count ten times (Windows twice). So:
 #   - every push to main runs only the quick Linux build and tests;
 #   - the Mac and Windows installers are built when you press "Run workflow" on the Actions tab,
-#     or when you push a version tag such as v0.4.2, which also makes a GitHub Release with both installers.
+#     or when you push a version tag such as v0.4.3, which also makes a GitHub Release with both installers.
 on:
   push:
     branches: [ main ]
@@ -42,7 +42,11 @@ jobs:
       - name: Sound tests
         run: ./build/HittDspTests_artefacts/$BUILD_TYPE/HittDspTests
       - name: Load the VST3 like a DAW does
+        env:
+          HITT_OLD_STATE: Tests/fixtures/hitt-0.4.2-session.state   # a session saved by HITT 0.4.2 must still load
         run: xvfb-run -a ./build/HittHostTest_artefacts/$BUILD_TYPE/HittHostTest build/HITT_artefacts/$BUILD_TYPE/VST3/HITT.vst3
+      - name: MIDI learn
+        run: xvfb-run -a ./build/HittMidiTest_artefacts/$BUILD_TYPE/HittMidiTest
       - name: pluginval (third-party plugin validator by Tracktion)
         if: github.event_name == 'workflow_dispatch' && inputs.run_pluginval
         run: |

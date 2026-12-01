@@ -63,6 +63,8 @@ public:
 
     /** Lets MOVE drive this knob: drop GROOVE or LFO on it, right-click for depth or to take it off. */
     void enableMove (HittAudioProcessor& p);
+    /** Lets you MIDI learn this knob from its right-click menu. enableMove turns this on too. */
+    void enableMidi (HittAudioProcessor& p);
     /** Repaints the MOVE ring when the movement changed. Call from a timer. */
     void refreshMove();
 
@@ -75,8 +77,9 @@ public:
     const std::string id;
     std::function<void (const juce::String&)> onMessage;
 private:
-    void showMoveMenu();
+    void showMenu();
     juce::String title, baseTip;
+    HittAudioProcessor* midiProc = nullptr;
     bool isSmall;
     float titleSize;
     HittAudioProcessor* proc = nullptr;

@@ -63,6 +63,7 @@ HittAudioProcessor::HittAudioProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "HITT", createLayout())
 {
+    for (auto& a : ccMap) a.store (-1);
     for (const auto& d : paramDefs())
     {
         paramIndex[d.id] = (int) rangedParams.size();
@@ -162,9 +163,11 @@ EngineParams HittAudioProcessor::readParams (const MoveOffsets* moved) const
     return e;
 }
 
-void HittAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void HittAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    handleMidi (midi);
+    midi.clear();
     for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c)
         buffer.clear (c, 0, buffer.getNumSamples());
 
@@ -893,6 +896,7 @@ void HittAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("pluginVersion", JucePlugin_VersionString, nullptr);
+    state.appendChild (midiMapTree(), nullptr);   // your MIDI learn travels with the Live set, not with presets
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -902,6 +906,9 @@ void HittAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto tree = juce::ValueTree::fromXml (*xml);
+            const auto midiMap = tree.getChildWithName ("MIDIMAP");
+            loadMidiMap (midiMap);
+            if (midiMap.isValid()) tree.removeChild (midiMap, nullptr);
             // sessions saved by HITT 0.1 and 0.2 had six modules, 0.3 had eight: keep their order, add the new modules
             const auto ver = tree.getProperty ("pluginVersion", "0.2.0").toString();
             const bool from6 = ver.startsWith ("0.1") || ver.startsWith ("0.2"), from8 = ver.startsWith ("0.3");
@@ -921,6 +928,100 @@ void HittAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
             const juce::ScopedLock sl (sampleLock);
             pendingSamplePath = sample;
         }
+}
+
+//==============================================================================
+// MIDI learn. A learned CC moves its parameter like the host's own automation would.
+void HittAudioProcessor::handleMidi (const juce::MidiBuffer& midi)
+{
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        if (! m.isController()) continue;
+        const int slot = (m.getChannel() - 1) * 128 + m.getControllerNumber();
+        if (slot < 0 || slot >= numCcSlots) continue;
+        const int learning = learnParam.exchange (-1);
+        if (learning >= 0 && learning < (int) rangedParams.size())
+        {
+            for (auto& a : ccMap) { int expected = learning; a.compare_exchange_strong (expected, -1); }
+            ccMap[(size_t) slot].store (learning);
+            lastLearnedParam.store (learning);
+            ++learnSerial;
+        }
+        const int idx = ccMap[(size_t) slot].load();
+        if (idx >= 0 && idx < (int) rangedParams.size())
+        {
+            auto* prm = rangedParams[(size_t) idx];
+            const float v = (float) m.getControllerValue() / 127.0f;
+            if (std::abs (prm->getValue() - v) > 1.0e-4f) prm->setValueNotifyingHost (v);
+        }
+    }
+}
+
+void HittAudioProcessor::startMidiLearn (const std::string& id)
+{
+    const auto it = paramIndex.find (id);
+    learnParam.store (it == paramIndex.end() ? -1 : it->second);
+}
+
+void HittAudioProcessor::forgetMidi (const std::string& id)
+{
+    const auto it = paramIndex.find (id);
+    if (it == paramIndex.end()) return;
+    for (auto& a : ccMap) { int expected = it->second; a.compare_exchange_strong (expected, -1); }
+    if (learnParam.load() == it->second) learnParam.store (-1);
+}
+
+juce::String HittAudioProcessor::midiLabel (const std::string& id) const
+{
+    const auto it = paramIndex.find (id);
+    if (it == paramIndex.end()) return {};
+    for (int s = 0; s < numCcSlots; ++s)
+        if (ccMap[(size_t) s].load() == it->second)
+            return "CC " + juce::String (s % 128) + ", channel " + juce::String (s / 128 + 1);
+    return {};
+}
+
+std::string HittAudioProcessor::learningParam() const
+{
+    const int idx = learnParam.load();
+    return idx >= 0 && idx < (int) paramDefs().size() ? paramDefs()[(size_t) idx].id : std::string();
+}
+
+std::string HittAudioProcessor::lastLearned() const
+{
+    const int idx = lastLearnedParam.load();
+    return idx >= 0 && idx < (int) paramDefs().size() ? paramDefs()[(size_t) idx].id : std::string();
+}
+
+juce::ValueTree HittAudioProcessor::midiMapTree() const
+{
+    juce::ValueTree t ("MIDIMAP");
+    for (int s = 0; s < numCcSlots; ++s)
+    {
+        const int idx = ccMap[(size_t) s].load();
+        if (idx < 0 || idx >= (int) paramDefs().size()) continue;
+        juce::ValueTree c ("CC");
+        c.setProperty ("channel", s / 128 + 1, nullptr);
+        c.setProperty ("cc", s % 128, nullptr);
+        c.setProperty ("param", juce::String (paramDefs()[(size_t) idx].id), nullptr);
+        t.appendChild (c, nullptr);
+    }
+    return t;
+}
+
+void HittAudioProcessor::loadMidiMap (const juce::ValueTree& t)
+{
+    for (auto& a : ccMap) a.store (-1);
+    learnParam.store (-1);
+    if (! t.isValid()) return;
+    for (const auto& c : t)
+    {
+        const int ch = (int) c.getProperty ("channel", 0), cc = (int) c.getProperty ("cc", -1);
+        const auto it = paramIndex.find (c.getProperty ("param").toString().toStdString());
+        if (ch >= 1 && ch <= 16 && cc >= 0 && cc < 128 && it != paramIndex.end())
+            ccMap[(size_t) ((ch - 1) * 128 + cc)].store (it->second);
+    }
 }
 
 juce::AudioProcessorEditor* HittAudioProcessor::createEditor() { return new HittAudioProcessorEditor (*this); }

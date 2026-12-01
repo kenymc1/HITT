@@ -55,6 +55,7 @@ private:
 
     int selected = 0;
     juce::String hoverText, statusText;
+    int shownLearnCount = 0;
     double statusUntil = 0.0;
     int lastCalState = -1;
     bool sizeReady = false;

@@ -58,7 +58,13 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     intensityKnob = std::make_unique<Knob> (p.apvts, "intensity", col::gold, true, "INTENSITY");
     inKnob = std::make_unique<Knob> (p.apvts, "in_gain", col::gold.withSaturation (0.25f), true);
     outKnob = std::make_unique<Knob> (p.apvts, "out_gain", col::gold.withSaturation (0.25f), true);
-    for (auto* k : { intensityKnob.get(), inKnob.get(), outKnob.get() }) content.addAndMakeVisible (*k);
+    for (auto* k : { intensityKnob.get(), inKnob.get(), outKnob.get() })
+    {
+        k->enableMidi (p);
+        k->onMessage = [this] (const juce::String& t) { showMessage (t); };
+        content.addAndMakeVisible (*k);
+    }
+    shownLearnCount = p.learnCount();
 
     content.addAndMakeVisible (topDisplay);
     content.addAndMakeVisible (presetBar);
@@ -282,6 +288,18 @@ void HittAudioProcessorEditor::timerCallback()
     for (auto* pnl : panels) if (pnl->isVisible()) pnl->updateMeter();
     master.refreshMoves();
     presetBar.refresh();
+
+    // MIDI learn: say what is waiting, then what was learned
+    if (proc.learnCount() != shownLearnCount)
+    {
+        shownLearnCount = proc.learnCount();
+        const auto id = proc.lastLearned();
+        if (! id.empty())
+            showMessage (juce::String (def (id).name) + " now follows your controller's " + proc.midiLabel (id) + ".", 4.0);
+    }
+    else if (! proc.learningParam().empty())
+        showMessage ("MIDI LEARN: move a knob or fader on your controller to take over " + juce::String (def (proc.learningParam()).name)
+                     + ". Right-click the knob again to cancel.", 0.5);
 
     // Auto Cal feedback
     using CS = HittAudioProcessor::CalState;

@@ -2,6 +2,7 @@
 // HITT - every parameter, its range, default and the plain-language tooltip
 // shown when you hover it. One table drives the plugin, the UI and MAGIC.
 #include <vector>
+#include <algorithm>
 #include <string>
 #include "dsp/EngineParams.h"
 
@@ -256,6 +257,18 @@ inline const std::vector<ParamDef>& paramDefs()
         knob (kPitch, "body", "Body", -100, 100, 0, "%", "Right gives the tuned hit more chest and weight, left makes it thinner and lighter.");
         knob (kPitch, "drift", "Drift", 0, 100, 0, "%", "Each hit lands a little sharp or flat, like a real drum that is never tuned twice the same.");
         knob (kPitch, "glide", "Glide", 5, 1000, 80, "ms", "How quickly the pitch moves when you turn PITCH. In Glide mode, how long each hit takes to slide to PITCH.", 120);
+
+        // The first eight land on a controller's eight knobs in the host's device view
+        // (Ableton Live's first page of controls, an S49's knobs). Saved sets, presets, snapshots and MOVE
+        // all find parameters by id, so the order is free to change.
+        static const char* const firstEight[] = { "intensity", "master_mix", "master_density", "punch_weight",
+                                                  "punch_bite", "comp_squeeze", "sat_warmth", "air_amount" };
+        auto rank = [] (const ParamDef& p)
+        {
+            for (int i = 0; i < 8; ++i) if (p.id == firstEight[i]) return i;
+            return 8;
+        };
+        std::stable_sort (d.begin(), d.end(), [&] (const ParamDef& a, const ParamDef& b) { return rank (a) < rank (b); });
         return d;
     }();
     return defs;

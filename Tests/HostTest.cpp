@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 
 static int failures = 0, checks = 0;
@@ -56,6 +57,13 @@ int main (int argc, char** argv)
             for (auto* p : params) automatable += p->isAutomatable() ? 1 : 0;
             std::printf ("  %d automatable in Live\n", automatable);
             CHECK (inst->getName() == "HITT", "name is HITT");
+            // the first eight land on a controller's eight knobs in Live (an S49's knobs)
+            const char* const firstEight[] = { "Intensity", "Mix", "Density", "PUNCH Weight", "PUNCH Bite", "COMP Squeeze", "SATURATE Warmth", "AIR Amount" };
+            bool order = params.size() >= 8;
+            for (int i = 0; i < 8 && order; ++i) order = params[i]->getName (64) == firstEight[i];
+            juce::String names; for (int i = 0; i < 8 && i < params.size(); ++i) names << params[i]->getName (64) << (i < 7 ? ", " : "");
+            CHECK (order, "first eight parameters: %s", names.toRawUTF8());
+            CHECK (inst->acceptsMidi(), "takes MIDI in, for MIDI learn");
         }
 
         for (int block : { 32, 441, 1024 })
@@ -125,6 +133,95 @@ int main (int argc, char** argv)
                 if (params[i]->getName (64) != "Bypass") maxDiff = std::max (maxDiff, d);
             }
             CHECK (maxDiff < 1.0e-3f && changedFromDefault > 40, "save and reload restores every parameter (max diff %g, %d params checked, %zu bytes)", maxDiff, changedFromDefault, state.getSize());
+
+            // a session saved by an older HITT (values written by name) loads into this one
+            if (auto* oldState = std::getenv ("HITT_OLD_STATE"))
+            {
+                juce::MemoryBlock ob; juce::File (oldState).loadFileAsData (ob);
+                juce::StringArray lines; lines.addLines (juce::File (juce::String (oldState) + ".values").loadFileAsString());
+                inst->setStateInformation (ob.getData(), (int) ob.getSize());
+                pump (200);
+                int matched = 0, wrong = 0;
+                for (auto& l : lines)
+                {
+                    const auto nm = l.upToLastOccurrenceOf ("=", false, false);
+                    const float v = l.fromLastOccurrenceOf ("=", false, false).getFloatValue();
+                    for (auto* p : params)
+                        if (p->getName (64) == nm)
+                        {
+                            ++matched;
+                            if (std::abs (p->getValue() - v) > 1.0e-3f) { ++wrong; std::printf ("    differs: %s (%g, saved %g)\n", nm.toRawUTF8(), p->getValue(), v); }
+                        }
+                }
+                CHECK (matched > 100 && wrong == 0, "a session from the older HITT loads with every value (%d matched, %d off)", matched, wrong);
+            }
+            if (auto* saveTo = std::getenv ("HITT_SAVE_STATE"))
+            {
+                // every knob gets its own value, so a mixed-up parameter order would show
+                for (int i = 0; i < params.size(); ++i)
+                    if (params[i]->isAutomatable() && ! params[i]->isBoolean() && params[i]->getNumSteps() != 2)
+                        params[i]->setValueNotifyingHost (0.1f + 0.8f * std::fmod ((float) i * 0.618034f, 1.0f));
+                pump (200);
+                { juce::AudioBuffer<float> b (2, 512); b.clear(); juce::MidiBuffer m; inst->processBlock (b, m); }
+                juce::MemoryBlock own; inst->getStateInformation (own);
+                inst->setStateInformation (own.getData(), (int) own.getSize());
+                pump (200);
+                juce::File (saveTo).replaceWithData (own.getData(), own.getSize());
+                juce::String vals;
+                for (int i = 0; i < params.size(); ++i) vals << params[i]->getName (64) << "=" << juce::String (params[i]->getValue(), 6) << "\n";
+                juce::File (juce::String (saveTo) + ".values").replaceWithText (vals);
+            }
+
+            // MIDI learn is saved with the set and a learned CC moves its knob.
+            // The host wraps HITT's own state (base64, under IComponent), so the test opens that wrapper to reach it.
+            {
+                auto innerOf = [] (const juce::MemoryBlock& hostState, juce::MemoryBlock* tail) -> std::unique_ptr<juce::XmlElement>
+                {
+                    auto host = juce::AudioProcessor::getXmlFromBinary (hostState.getData(), (int) hostState.getSize());
+                    auto* comp = host ? host->getChildByName ("IComponent") : nullptr;
+                    if (comp == nullptr) return {};
+                    juce::MemoryBlock cb; cb.fromBase64Encoding (comp->getAllSubText());
+                    if (cb.getSize() < 8) return {};
+                    const size_t used = 8 + (size_t) juce::ByteOrder::littleEndianInt (static_cast<const char*> (cb.getData()) + 4);
+                    if (tail != nullptr && used < cb.getSize()) tail->append (static_cast<const char*> (cb.getData()) + used, cb.getSize() - used);
+                    return juce::AudioProcessor::getXmlFromBinary (cb.getData(), (int) cb.getSize());
+                };
+                juce::MemoryBlock st; inst->getStateInformation (st);
+                juce::MemoryBlock tail;
+                auto xml = innerOf (st, &tail);
+                CHECK (xml != nullptr, "HITT's own state reads back as XML");
+                if (xml)
+                {
+                    for (auto* old = xml->getChildByName ("MIDIMAP"); old != nullptr; old = xml->getChildByName ("MIDIMAP")) xml->removeChildElement (old, true);
+                    auto* mm = xml->createNewChildElement ("MIDIMAP");
+                    auto* cc = mm->createNewChildElement ("CC");
+                    cc->setAttribute ("channel", 1); cc->setAttribute ("cc", 21); cc->setAttribute ("param", "intensity");
+                    juce::MemoryBlock inner; juce::AudioProcessor::copyXmlToBinary (*xml, inner);
+                    inner.append (tail.getData(), tail.getSize());
+                    auto host = juce::AudioProcessor::getXmlFromBinary (st.getData(), (int) st.getSize());
+                    auto* comp = host->getChildByName ("IComponent");
+                    comp->deleteAllTextElements();
+                    comp->addTextElement (inner.toBase64Encoding());
+                    juce::MemoryBlock withMap; juce::AudioProcessor::copyXmlToBinary (*host, withMap);
+                    inst->setStateInformation (withMap.getData(), (int) withMap.getSize());
+                    pump (200);
+
+                    juce::MemoryBlock again; inst->getStateInformation (again);
+                    auto x2 = innerOf (again, nullptr);
+                    auto* mm2 = x2 ? x2->getChildByName ("MIDIMAP") : nullptr;
+                    auto* cc2 = mm2 ? mm2->getChildByName ("CC") : nullptr;
+                    CHECK (cc2 != nullptr && cc2->getIntAttribute ("cc") == 21 && cc2->getStringAttribute ("param") == "intensity",
+                           "a learned CC is saved with the set and loads back");
+
+                    // (moving a knob from a CC is checked in HittMidiTest, which drives the processor directly)
+                    inst->setStateInformation (state.getData(), (int) state.getSize());   // a set without MIDI learn clears it
+                    pump (100);
+                    juce::MemoryBlock cleared; inst->getStateInformation (cleared);
+                    auto x3 = innerOf (cleared, nullptr);
+                    auto* mm3 = x3 ? x3->getChildByName ("MIDIMAP") : nullptr;
+                    CHECK (mm3 != nullptr && mm3->getNumChildElements() == 0, "loading a set without MIDI learn clears it");
+                }
+            }
 
             // editor opens and closes
             std::unique_ptr<juce::AudioProcessorEditor> ed (inst->createEditorIfNeeded());

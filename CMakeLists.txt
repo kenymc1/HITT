@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HITT VERSION 0.4.2 LANGUAGES C CXX)
+project(HITT VERSION 0.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,7 +39,7 @@ juce_add_plugin(HITT
     PLUGIN_CODE Hitt
     FORMATS ${HITT_FORMATS}
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
@@ -105,6 +105,16 @@ if(HITT_BUILD_TESTS)
     target_compile_definitions(HittHostTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(HittHostTest PRIVATE juce::juce_audio_processors juce::juce_gui_basics
         juce::juce_recommended_config_flags)
+
+    # Drives HITT's processor directly, for MIDI learn: a learned CC moves its knob and is saved with the set.
+    # Linux only: the Mac and Windows jobs just build the installers.
+    if(NOT APPLE AND NOT WIN32)
+        juce_add_console_app(HittMidiTest PRODUCT_NAME "HittMidiTest")
+        target_sources(HittMidiTest PRIVATE Tests/MidiTest.cpp)
+        target_include_directories(HittMidiTest PRIVATE Source $<TARGET_PROPERTY:HITT,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(HittMidiTest PRIVATE $<TARGET_PROPERTY:HITT,COMPILE_DEFINITIONS>)
+        target_link_libraries(HittMidiTest PRIVATE HITT HittFonts juce::juce_recommended_config_flags)
+    endif()
 
     # Opens HITT in a window with a drum loop playing, to look at the analyser and meters without a DAW.
     juce_add_console_app(HittUiPreview PRODUCT_NAME "HittUiPreview")
