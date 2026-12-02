@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HITT VERSION 0.4.3 LANGUAGES C CXX)
+project(HITT VERSION 0.4.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,7 +67,8 @@ target_sources(HITT PRIVATE
     Source/gui/Widgets.cpp
     Source/gui/TopDisplay.cpp
     Source/gui/PresetBar.cpp
-    Source/gui/MasterStrip.cpp)
+    Source/gui/MasterStrip.cpp
+    Source/gui/AboutSplash.cpp)
 
 target_include_directories(HITT PRIVATE Source)
 
@@ -114,6 +115,13 @@ if(HITT_BUILD_TESTS)
         target_include_directories(HittMidiTest PRIVATE Source $<TARGET_PROPERTY:HITT,INCLUDE_DIRECTORIES>)
         target_compile_definitions(HittMidiTest PRIVATE $<TARGET_PROPERTY:HITT,COMPILE_DEFINITIONS>)
         target_link_libraries(HittMidiTest PRIVATE HITT HittFonts juce::juce_recommended_config_flags)
+
+        # Opens HITT's own window and checks the About splash: the logo opens it, Esc or a click closes it.
+        juce_add_console_app(HittAboutTest PRODUCT_NAME "HittAboutTest")
+        target_sources(HittAboutTest PRIVATE Tests/AboutTest.cpp)
+        target_include_directories(HittAboutTest PRIVATE Source $<TARGET_PROPERTY:HITT,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(HittAboutTest PRIVATE $<TARGET_PROPERTY:HITT,COMPILE_DEFINITIONS> ABOUT_PROCESSOR=HittAudioProcessor)
+        target_link_libraries(HittAboutTest PRIVATE HITT HittFonts juce::juce_recommended_config_flags)
     endif()
 
     # Opens HITT in a window with a drum loop playing, to look at the analyser and meters without a DAW.

@@ -1,8 +1,8 @@
 ; Inno Setup script for HITT (Windows 10/11, 64-bit).
-; Build: iscc /DMyVersion=0.4.3 /DBuildDir=C:\path\to\build installer\windows\HITT.iss
+; Build: iscc /DMyVersion=0.4.4 /DBuildDir=C:\path\to\build installer\windows\HITT.iss
 
 #ifndef MyVersion
-  #define MyVersion "0.4.3"
+  #define MyVersion "0.4.4"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\..\build"

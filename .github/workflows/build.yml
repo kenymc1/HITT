@@ -47,6 +47,8 @@ jobs:
         run: xvfb-run -a ./build/HittHostTest_artefacts/$BUILD_TYPE/HittHostTest build/HITT_artefacts/$BUILD_TYPE/VST3/HITT.vst3
       - name: MIDI learn
         run: xvfb-run -a ./build/HittMidiTest_artefacts/$BUILD_TYPE/HittMidiTest
+      - name: The About splash opens from the logo
+        run: xvfb-run -a ./build/HittAboutTest_artefacts/$BUILD_TYPE/HittAboutTest
       - name: pluginval (third-party plugin validator by Tracktion)
         if: github.event_name == 'workflow_dispatch' && inputs.run_pluginval
         run: |

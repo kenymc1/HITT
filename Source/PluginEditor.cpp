@@ -78,6 +78,13 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     content.addAndMakeVisible (master);
     master.onMessage = [this] (const juce::String& t) { showMessage (t); };
     content.addChildComponent (browser);
+
+    // the HITT logo opens About: the version, and how to use HITT with a MIDI controller
+    logoHotspot.setTooltip ("About HITT: the version, and how to use HITT with a MIDI controller.");
+    logoHotspot.onClick = [this] { if (about != nullptr) about->show(); };
+    content.addAndMakeVisible (logoHotspot);
+    about = std::make_unique<mcea::AboutSplash> (makeAboutInfo());
+    content.addChildComponent (*about);
     presetBar.onMessage = [this] (const juce::String& t) { showMessage (t); };
     browser.onMessage = [this] (const juce::String& t) { showMessage (t); };
 
@@ -137,6 +144,47 @@ void HittAudioProcessorEditor::resized()
     for (auto* pnl : panels) pnl->setBounds (16, 338, 772, 360);
     master.setBounds (796, 338, 188, 360);
     browser.setBounds (0, 0, designW, designH);
+    logoHotspot.setBounds (10, 4, 300, 64);
+    if (about != nullptr) about->setBounds (0, 0, designW, designH);
+}
+
+mcea::AboutInfo HittAudioProcessorEditor::makeAboutInfo()
+{
+    using W = HittLookAndFeel::Weight;
+    mcea::AboutInfo i;
+    i.name = "HITT";
+    i.version = JucePlugin_VersionString;
+    // the logo as it sits at the top left (the word and DRUM FX PROCESSOR), centred in the card
+    i.drawLogo = [this] (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        const juce::Rectangle<float> logo (12.0f, 8.0f, 296.0f, 44.0f);
+        juce::Graphics::ScopedSaveState s (g);
+        g.addTransform (juce::AffineTransform::translation (box.getCentreX() - logo.getCentreX(), box.getCentreY() - logo.getCentreY()));
+        content.paintLogo (g);
+    };
+    juce::StringArray eight;
+    for (size_t k = 0; k < 8 && k < paramDefs().size(); ++k) eight.add (paramDefs()[k].name);
+    i.tips = mcea::standardMidiTips ("HITT", eight,
+        "Right-click any control and pick MIDI Learn, then turn a knob, fader or button on your controller.",
+        "Right-click a control and pick Forget MIDI to let go of its knob.");
+    auto& s = i.style;
+    s.card = col::panel; s.edge = col::edge.brighter (0.25f);
+    s.ink = col::text; s.label = col::text.withAlpha (0.72f); s.muted = col::dim;
+    s.heading = col::gold; s.accentLo = juce::Colour (214, 120, 0); s.accentHi = juce::Colour (255, 222, 110);
+    s.font = [] (mcea::AboutWeight w, float size, float tracking)
+    {
+        const W hw = w == mcea::AboutWeight::regular ? W::regular : w == mcea::AboutWeight::medium ? W::medium
+                   : w == mcea::AboutWeight::bold ? W::bold : W::extraBold;
+        return HittLookAndFeel::inter (hw, size, tracking);
+    };
+    // the McEastlandAudio badge from the bottom of the window, moved into the card
+    s.drawCompanyLogo = [this] (juce::Graphics& g, float cx, float cy)
+    {
+        juce::Graphics::ScopedSaveState st (g);
+        g.addTransform (juce::AffineTransform::translation (cx - designW * 0.5f, cy - 756.0f));
+        content.paintBadge (g);
+    };
+    return i;
 }
 
 void HittAudioProcessorEditor::Content::paint (juce::Graphics& g)
