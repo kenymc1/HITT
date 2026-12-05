@@ -148,6 +148,24 @@ inline const std::vector<ParamDef>& paramDefs()
         { ParamDef p; p.id = "intensity"; p.name = "Intensity"; p.min = 0; p.max = 200; p.def = 100; p.unit = "%";
           p.tip = "Turns every module up or down at once. 100% is the sound as set, lower is gentler, higher pushes everything harder."; add (p); }
 
+        // ---- SIMPLE mode: five big knobs, each pushing several modules (0% leaves the sound as set)
+        { ParamDef p; p.id = "simple_punch"; p.name = "Simple Punch"; p.min = 0; p.max = 100; p.def = 0; p.unit = "%";
+          p.tip = "PUNCH: more snap and attack. Pushes PUNCH, COMP and CLIP together. 0% leaves the sound as set."; add (p); }
+        { ParamDef p; p.id = "simple_body"; p.name = "Simple Body"; p.min = 0; p.max = 100; p.def = 0; p.unit = "%";
+          p.tip = "BODY: more weight and low end. Brings in SUB, SATURATE warmth, PUNCH weight and the LOW EQ. 0% leaves the sound as set."; add (p); }
+        { ParamDef p; p.id = "simple_crunch"; p.name = "Simple Crunch"; p.min = 0; p.max = 100; p.def = 0; p.unit = "%";
+          p.tip = "CRUNCH: grit and drive. Pushes SATURATE, CLIP grit, BITE and DENSITY. 0% leaves the sound as set."; add (p); }
+        { ParamDef p; p.id = "simple_shine"; p.name = "Simple Shine"; p.min = 0; p.max = 100; p.def = 0; p.unit = "%";
+          p.tip = "SHINE: top end and sparkle. Lifts AIR, brightens BITE and raises the HIGH EQ. 0% leaves the sound as set."; add (p); }
+        { ParamDef p; p.id = "simple_space"; p.name = "Simple Space"; p.min = 0; p.max = 100; p.def = 0; p.unit = "%";
+          p.tip = "SPACE: room and tails. Brings in VERB, lets COMP breathe longer and blooms the room between the hits. 0% leaves the sound as set."; add (p); }
+
+        // ---- MORPH: blend from the snapshot you are on to another one (ride it, record it as automation)
+        { ParamDef p; p.id = "morph"; p.name = "Morph"; p.min = 0; p.max = 100; p.def = 0; p.unit = "%";
+          p.tip = "MORPH: blends from the snapshot you are on (0%) to the snapshot on the right (100%). Ride it and record it as automation."; add (p); }
+        { ParamDef p; p.id = "morph_to"; p.name = "Morph To"; p.kind = ParamDef::Choice; p.choices = { "A", "B", "C", "D" }; p.def = 1;
+          p.tip = "The snapshot MORPH blends towards. Fill it first: pick it with the snapshot buttons, or press COPY."; add (p); }
+
         // ---- MASTER strip (after the chain)
         { ParamDef p; p.id = "master_mix"; p.name = "Mix"; p.min = 0; p.max = 100; p.def = 100; p.unit = "%";
           p.tip = "Blends the whole plugin: 0% is your untouched drums, 100% is everything HITT does. Lined up in time, so it never smears."; add (p); }

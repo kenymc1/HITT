@@ -112,24 +112,11 @@ void HittAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     calBuffer.clear();
 }
 
-EngineParams HittAudioProcessor::readParams (const MoveOffsets* moved) const
+/** Every parameter's plain value in, the engine's settings out. v (id) gives a parameter's plain value. */
+template <typename Get>
+static EngineParams buildParams (Get&& v)
 {
     EngineParams e;
-    auto v = [this, moved] (const std::string& id)
-    {
-        float raw = p (id)->load();
-        if (moved != nullptr && moved->count > 0)
-        {
-            const int idx = paramIndex.at (id);
-            for (int k = 0; k < moved->count; ++k)
-                if (moved->param[(size_t) k] == idx)
-                {
-                    auto* rp = rangedParams[(size_t) idx];
-                    raw = rp->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, rp->convertTo0to1 (raw) + moved->offset[(size_t) k]));
-                }
-        }
-        return raw;
-    };
     for (int m = 0; m < kNumModules; ++m)
     {
         auto& s = e.slot[(size_t) m];
@@ -159,8 +146,30 @@ EngineParams HittAudioProcessor::readParams (const MoveOffsets* moved) const
     e.outputDb = v ("out_gain");
     e.linearPhase = v ("quality") > 0.5f;
     e.order = orderFromIndex ((int) std::lround (v ("order")));
+    applyMacros (e, { v ("simple_punch") * 0.01f, v ("simple_body") * 0.01f, v ("simple_crunch") * 0.01f,
+                      v ("simple_shine") * 0.01f, v ("simple_space") * 0.01f });
     applyIntensity (e, v ("intensity") * 0.01f);
     return e;
+}
+
+EngineParams HittAudioProcessor::readParams (const MoveOffsets* moved) const
+{
+    auto v = [this, moved] (const std::string& id)
+    {
+        float raw = p (id)->load();
+        if (moved != nullptr && moved->count > 0)
+        {
+            const int idx = paramIndex.at (id);
+            for (int k = 0; k < moved->count; ++k)
+                if (moved->param[(size_t) k] == idx)
+                {
+                    auto* rp = rangedParams[(size_t) idx];
+                    raw = rp->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, rp->convertTo0to1 (raw) + moved->offset[(size_t) k]));
+                }
+        }
+        return raw;
+    };
+    return buildParams (v);
 }
 
 void HittAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -198,7 +207,21 @@ void HittAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
     MoveOffsets moved;
     updateMoveSources (buffer, moved);
-    const auto params = readParams (&moved);
+    auto params = readParams (&moved);
+    // MORPH: blend towards the chosen snapshot (prepared on the message thread)
+    if (const float morph = p ("morph")->load() * 0.01f; morph > 1.0e-4f)
+    {
+        {
+            const juce::SpinLock::ScopedTryLockType lock (morphLock);
+            if (lock.isLocked() && morphSerialRt != morphSerial)
+            {
+                morphTargetRt = morphTarget;
+                morphValidRt = morphValid;
+                morphSerialRt = morphSerial;
+            }
+        }
+        if (morphValidRt) params = morphParams (params, morphTargetRt, morph);
+    }
     if (params.linearPhase != lastLinear.load())
     {
         lastLinear = params.linearPhase;
@@ -278,7 +301,7 @@ void HittAudioProcessor::applyValues (const Values& v, bool respectLocks, bool k
     for (size_t i = 0; i < defs.size(); ++i)
     {
         const auto& d = defs[i];
-        if (d.id == "quality") continue;
+        if (d.id == "quality" || isMorphParam (d.id)) continue;   // MORPH is a performance control, not part of a sound
         if (keepLevels && (d.id == "in_gain" || d.id == "out_gain")) continue;
         if (respectLocks && d.module >= 0 && isLocked (d.module)) continue;
         if (respectLocks && d.id == "order" && anyLocked()) continue;
@@ -342,9 +365,11 @@ void HittAudioProcessor::pushUndo (Values before, juce::String beforeName)
     redoStack.clear();
 }
 
-void HittAudioProcessor::parameterGestureChanged (int, bool starting)
+void HittAudioProcessor::parameterGestureChanged (int index, bool starting)
 {
     if (applyingBulk || ! juce::MessageManager::existsAndIsCurrentThread()) return;
+    if (auto* prm = dynamic_cast<juce::RangedAudioParameter*> (getParameters()[index]))
+        if (isMorphParam (prm->getParameterID())) return;   // riding MORPH is not an undo step
     if (starting)
     {
         if (gestureDepth++ == 0) gestureStart = captureValues();
@@ -539,7 +564,7 @@ static void storeSnapshot (juce::ValueTree t, int slot, const std::vector<float>
     t.setProperty ("slot", slot, nullptr);
     const auto& defs = paramDefs();
     for (size_t i = 0; i < defs.size(); ++i)
-        if (defs[i].id != "quality") t.setProperty (juce::Identifier (defs[i].id), v[i], nullptr);
+        if (defs[i].id != "quality" && ! HittAudioProcessor::isMorphParam (defs[i].id)) t.setProperty (juce::Identifier (defs[i].id), v[i], nullptr);
     t.setProperty ("presetName", presetName, nullptr);
     if (v.size() >= defs.size() + 3 * HittAudioProcessor::maxMoves)
         for (int k = 0; k < HittAudioProcessor::maxMoves; ++k)
@@ -584,6 +609,50 @@ void HittAudioProcessor::copySnapshotTo (int i)
 {
     i = juce::jlimit (0, 3, i);
     storeSnapshot (snapshotTree (i, true), i, captureValues(), getPresetName());
+}
+
+bool HittAudioProcessor::isMorphParam (const juce::String& id)
+{
+    return id == "morph" || id == "morph_to";
+}
+
+int HittAudioProcessor::getMorphTarget() const
+{
+    return juce::jlimit (0, 3, (int) std::lround (p ("morph_to")->load()));
+}
+
+bool HittAudioProcessor::morphTargetReady() const
+{
+    const int t = getMorphTarget();
+    return t != getActiveSnapshot() && snapshotHasData (t);
+}
+
+juce::String HittAudioProcessor::getSnapshotName (int i) const
+{
+    if (i == getActiveSnapshot()) return getPresetName();
+    const auto t = const_cast<HittAudioProcessor*> (this)->snapshotTree (i, false);
+    return t.isValid() ? t.getProperty ("presetName").toString() : juce::String();
+}
+
+void HittAudioProcessor::updateMorphTarget()
+{
+    // The snapshot MORPH blends towards, turned into engine settings. Parameters the snapshot does not hold
+    // (one saved by an older HITT) keep their value from what you have now.
+    const int t = getMorphTarget();
+    auto tree = t != getActiveSnapshot() ? snapshotTree (t, false) : juce::ValueTree();
+    EngineParams target;
+    const bool valid = tree.isValid();
+    if (valid)
+        target = buildParams ([this, &tree] (const std::string& id)
+        {
+            const juce::Identifier key (id);
+            return tree.hasProperty (key) ? (float) tree.getProperty (key) : p (id)->load();
+        });
+    const juce::SpinLock::ScopedLockType lock (morphLock);
+    if (! valid && ! morphValid) return;
+    morphTarget = target;
+    morphValid = valid;
+    ++morphSerial;
 }
 
 //==============================================================================
@@ -875,6 +944,7 @@ void HittAudioProcessor::runCalibrationAnalysis()
 
 void HittAudioProcessor::timerCallback()
 {
+    updateMorphTarget();
     static_cast<BiteModule&> (engine.getSlot (kBite).getModule()).collectGarbage();
     juce::String path;
     { const juce::ScopedLock sl (sampleLock); std::swap (path, pendingSamplePath); }
@@ -921,6 +991,9 @@ void HittAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
                 for (auto c : snaps)
                     if (c.hasProperty ("order")) c.setProperty ("order", migrate ((int) c.getProperty ("order")), nullptr);
             }
+            // sessions from before 0.5 had no SIMPLE view: they open in the FULL view they were made in
+            if (! tree.hasProperty ("uiSimple") && (from6 || from8 || ver.startsWith ("0.4")))
+                tree.setProperty ("uiSimple", false, nullptr);
             apvts.replaceState (tree);
             undoStack.clear(); redoStack.clear();
             loadMovesFromState();

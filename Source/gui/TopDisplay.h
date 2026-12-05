@@ -17,6 +17,9 @@ public:
 
     /** Called by the editor about 30 times a second. levels are each module's activity, 0..1. */
     void update (const std::array<float, kNumModules>& levels);
+    /** SIMPLE view: the meters on the right follow the five big knobs and the master. */
+    void setSimple (bool s) { if (s != simple) { simple = s; repaint(); } }
+    static constexpr int numSimpleMeters = 6;
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -65,6 +68,8 @@ private:
     std::array<float, 2> inPk { -100.0f, -100.0f }, outPk { -100.0f, -100.0f };
     std::array<int, 2> inHold {}, outHold {};
     std::array<float, kNumModules> modLevel {};
+    std::array<float, numSimpleMeters> simpleLevel {};
+    bool simple = false;
 
     std::array<juce::Rectangle<float>, numModes> switcherRects;
 };

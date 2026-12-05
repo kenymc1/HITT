@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HITT VERSION 0.4.4 LANGUAGES C CXX)
+project(HITT VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -68,6 +68,7 @@ target_sources(HITT PRIVATE
     Source/gui/TopDisplay.cpp
     Source/gui/PresetBar.cpp
     Source/gui/MasterStrip.cpp
+    Source/gui/SimplePage.cpp
     Source/gui/AboutSplash.cpp)
 
 target_include_directories(HITT PRIVATE Source)

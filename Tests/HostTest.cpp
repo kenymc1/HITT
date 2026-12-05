@@ -28,6 +28,19 @@ static bool finite (const juce::AudioBuffer<float>& b)
 
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 
+// The host wraps HITT's own state (base64, under IComponent); this opens that wrapper to reach it.
+static std::unique_ptr<juce::XmlElement> innerOf (const juce::MemoryBlock& hostState, juce::MemoryBlock* tail)
+{
+    auto host = juce::AudioProcessor::getXmlFromBinary (hostState.getData(), (int) hostState.getSize());
+    auto* comp = host ? host->getChildByName ("IComponent") : nullptr;
+    if (comp == nullptr) return {};
+    juce::MemoryBlock cb; cb.fromBase64Encoding (comp->getAllSubText());
+    if (cb.getSize() < 8) return {};
+    const size_t used = 8 + (size_t) juce::ByteOrder::littleEndianInt (static_cast<const char*> (cb.getData()) + 4);
+    if (tail != nullptr && used < cb.getSize()) tail->append (static_cast<const char*> (cb.getData()) + used, cb.getSize() - used);
+    return juce::AudioProcessor::getXmlFromBinary (cb.getData(), (int) cb.getSize());
+}
+
 int main (int argc, char** argv)
 {
     if (argc < 2) { std::printf ("usage: HittHostTest HITT.vst3\n"); return 2; }
@@ -154,6 +167,17 @@ int main (int argc, char** argv)
                         }
                 }
                 CHECK (matched > 100 && wrong == 0, "a session from the older HITT loads with every value (%d matched, %d off)", matched, wrong);
+                // the new SIMPLE knobs and MORPH stay at 0 so the old session sounds the same, and it opens in the full view
+                bool newAtZero = true; int found = 0;
+                for (auto* p : params)
+                {
+                    const auto nm = p->getName (64);
+                    if (nm == "Morph" || nm.startsWith ("Simple ")) { ++found; newAtZero = newAtZero && p->getValue() < 1.0e-4f; }
+                }
+                CHECK (found == 6 && newAtZero, "older session: SIMPLE knobs and MORPH stay at 0 (%d found)", found);
+                juce::MemoryBlock os; inst->getStateInformation (os);
+                auto ox = innerOf (os, nullptr);
+                CHECK (ox != nullptr && ox->getStringAttribute ("uiSimple") == "0", "older session opens in the full view");
             }
             if (auto* saveTo = std::getenv ("HITT_SAVE_STATE"))
             {
@@ -175,17 +199,6 @@ int main (int argc, char** argv)
             // MIDI learn is saved with the set and a learned CC moves its knob.
             // The host wraps HITT's own state (base64, under IComponent), so the test opens that wrapper to reach it.
             {
-                auto innerOf = [] (const juce::MemoryBlock& hostState, juce::MemoryBlock* tail) -> std::unique_ptr<juce::XmlElement>
-                {
-                    auto host = juce::AudioProcessor::getXmlFromBinary (hostState.getData(), (int) hostState.getSize());
-                    auto* comp = host ? host->getChildByName ("IComponent") : nullptr;
-                    if (comp == nullptr) return {};
-                    juce::MemoryBlock cb; cb.fromBase64Encoding (comp->getAllSubText());
-                    if (cb.getSize() < 8) return {};
-                    const size_t used = 8 + (size_t) juce::ByteOrder::littleEndianInt (static_cast<const char*> (cb.getData()) + 4);
-                    if (tail != nullptr && used < cb.getSize()) tail->append (static_cast<const char*> (cb.getData()) + used, cb.getSize() - used);
-                    return juce::AudioProcessor::getXmlFromBinary (cb.getData(), (int) cb.getSize());
-                };
                 juce::MemoryBlock st; inst->getStateInformation (st);
                 juce::MemoryBlock tail;
                 auto xml = innerOf (st, &tail);

@@ -1,4 +1,5 @@
 #include "TopDisplay.h"
+#include "SimplePage.h"
 #include "PluginProcessor.h"
 
 namespace hitt::ui
@@ -249,6 +250,25 @@ void TopDisplay::update (const std::array<float, kNumModules>& levels)
         const float v = juce::jlimit (0.0f, 1.0f, levels[(size_t) m]);
         l = v > l ? v : std::max (v, l - 0.035f);
     }
+    // SIMPLE: each big knob's meter shows the busiest of the modules it moves (the main one counts most),
+    // MASTER shows the whole chain at the MIX it is heard at, and DENSITY's grip.
+    {
+        std::array<float, numSimpleMeters> target {};
+        const auto& infos = macroInfos();
+        for (size_t i = 0; i < infos.size() && i < 5; ++i)
+            for (size_t k = 0; k < infos[i].modules.size(); ++k)
+                target[i] = std::max (target[i], juce::jlimit (0.0f, 1.0f, levels[(size_t) infos[i].modules[k]]) * (k == 0 ? 1.0f : 0.7f));
+        float all = 0.0f;
+        for (auto v : levels) all = std::max (all, juce::jlimit (0.0f, 1.0f, v));
+        const float mixAmt = proc.apvts.getRawParameterValue ("master_mix")->load() * 0.01f;
+        const float grip = juce::jlimit (0.0f, 1.0f, eng.getMaster().densityGrDb.load() / 6.0f);
+        target[5] = std::max (all * mixAmt, grip);
+        for (size_t i = 0; i < target.size(); ++i)
+        {
+            auto& l = simpleLevel[i];
+            l = target[i] > l ? target[i] : std::max (target[i], l - 0.035f);
+        }
+    }
     repaint();
 }
 
@@ -426,6 +446,26 @@ void TopDisplay::paintMeters (juce::Graphics& g)
     g.setColour (panelEdge);
     g.fillRect (mx + 98.0f, 98.0f, 1.0f, 116.0f);
 
+    if (simple)
+    {
+        // the five big knobs and the master, each in its own colour
+        const auto& infos = macroInfos();
+        const float step = 184.5f / (float) numSimpleMeters;
+        for (int i = 0; i < numSimpleMeters; ++i)
+        {
+            const bool master = i == numSimpleMeters - 1;
+            const auto c = master ? col::gold : infos[(size_t) i].colour;
+            const juce::String name = master ? "MASTER" : infos[(size_t) i].title;
+            const float cx = mx + 105.0f + step * ((float) i + 0.5f) - 3.0f;
+            const float lv = simpleLevel[(size_t) i];
+            segMeter (g, cx - 9.0f, 100.0f, 18.0f, 100.0f, lv, 12, { { 0.0f, c.interpolatedWith (juce::Colours::black, 0.5f) },
+                                                                     { 1.0f, c.interpolatedWith (juce::Colours::white, 0.3f) } }, 2.0f);
+            g.setColour (lv > 0.02f ? c : rgb (50, 48, 56));
+            g.fillEllipse (cx - 2.0f, 203.0f, 4.0f, 4.0f);
+            label (g, cx, 209.0f, name, rgb (150, 144, 150), 5.6f, W::bold, 0);
+        }
+        return;
+    }
     static const int shown[kNumModules] = { kPitch, kPunch, kComp, kSat, kSub, kAir, kClip, kBite, kVerb };
     for (int i = 0; i < kNumModules; ++i)
     {

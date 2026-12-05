@@ -5,10 +5,13 @@ using namespace hitt::ui;
 
 static const juce::String defaultHint = "Hover over any control to see what it does. Click a module to edit it, drag it to change the order. "
                                         "The lock keeps a module as it is while you browse presets.";
+static const juce::String simpleHint = "SIMPLE: each big knob moves several modules at once. Tap FULL any time to fine tune them, "
+                                       "nothing you set here is lost.";
 
 HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p), topDisplay (p), browser (p), presetBar (p, browser),
-      chain (p, [this] (int m) { selectModule (m); }, ghosts), master (p)
+      chain (p, [this] (int m) { selectModule (m); }, ghosts), master (p),
+      simplePage (p)
 {
     setLookAndFeel (&lnf);
     tooltipWindow.setLookAndFeel (&lnf);
@@ -77,6 +80,14 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     }
     content.addAndMakeVisible (master);
     master.onMessage = [this] (const juce::String& t) { showMessage (t); };
+    content.addChildComponent (simplePage);
+    simplePage.onShowFull = [this] { setSimpleView (false); };
+    simplePage.onMessage = [this] (const juce::String& t) { showMessage (t); };
+    simpleViewButton.setColour (juce::TextButton::buttonColourId, col::gold.withAlpha (0.18f));
+    simpleViewButton.setColour (juce::TextButton::textColourOffId, col::gold);
+    simpleViewButton.setTooltip ("SIMPLE: five big knobs, each one moves several modules at once. Your settings here stay as they are.");
+    simpleViewButton.onClick = [this] { setSimpleView (true); };
+    content.addChildComponent (simpleViewButton);
     content.addChildComponent (browser);
 
     // the HITT logo opens About: the version, and how to use HITT with a MIDI controller
@@ -89,6 +100,7 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     browser.onMessage = [this] (const juce::String& t) { showMessage (t); };
 
     selectModule ((int) p.apvts.state.getProperty ("uiModule", 0));
+    setSimpleView (p.isSimpleView());
 
     const int w = juce::jlimit (designW * 6 / 10, designW * 2, (int) p.apvts.state.getProperty ("uiWidth", designW));
     setResizable (true, true);
@@ -110,9 +122,21 @@ HittAudioProcessorEditor::~HittAudioProcessorEditor()
 void HittAudioProcessorEditor::selectModule (int m)
 {
     selected = juce::jlimit (0, kNumModules - 1, m);
-    for (auto* pnl : panels) pnl->setVisible (pnl->module == selected);
+    for (auto* pnl : panels) pnl->setVisible (! proc.isSimpleView() && pnl->module == selected);
     chain.setSelected (selected);
     proc.apvts.state.setProperty ("uiModule", selected, nullptr);
+}
+
+void HittAudioProcessorEditor::setSimpleView (bool simple)
+{
+    proc.setSimpleView (simple);
+    simplePage.setVisible (simple);
+    simpleViewButton.setVisible (! simple);
+    chain.setVisible (! simple);
+    master.setVisible (! simple);
+    for (auto* pnl : panels) pnl->setVisible (! simple && pnl->module == selected);
+    topDisplay.setSimple (simple);
+    content.repaint();
 }
 
 void HittAudioProcessorEditor::showMessage (const juce::String& text, double seconds)
@@ -143,6 +167,8 @@ void HittAudioProcessorEditor::resized()
     chain.setBounds (16, 260, designW - 32, 70);
     for (auto* pnl : panels) pnl->setBounds (16, 338, 772, 360);
     master.setBounds (796, 338, 188, 360);
+    simplePage.setBounds (SimplePage::pageX, SimplePage::pageY, SimplePage::pageW, SimplePage::pageH);
+    simpleViewButton.setBounds (PresetBar::barX + 784, PresetBar::barY, 68, PresetBar::barH);
     browser.setBounds (0, 0, designW, designH);
     logoHotspot.setBounds (10, 4, 300, 64);
     if (about != nullptr) about->setBounds (0, 0, designW, designH);
@@ -200,7 +226,8 @@ void HittAudioProcessorEditor::Content::paint (juce::Graphics& g)
     const bool status = juce::Time::getMillisecondCounterHiRes() < owner.statusUntil;
     g.setColour (status ? col::gold : col::text.withAlpha (0.85f));
     g.setFont (HittLookAndFeel::font (12.5f));
-    const auto& text = status ? owner.statusText : (owner.hoverText.isNotEmpty() ? owner.hoverText : defaultHint);
+    const auto& text = status ? owner.statusText : (owner.hoverText.isNotEmpty() ? owner.hoverText
+                                                         : (owner.proc.isSimpleView() ? simpleHint : defaultHint));
     g.drawFittedText (text, bar.reduced (12, 2), juce::Justification::centredLeft, 2);
 
     paintBadge (g);
@@ -335,6 +362,7 @@ void HittAudioProcessorEditor::timerCallback()
     chain.setActivities (act);
     for (auto* pnl : panels) if (pnl->isVisible()) pnl->updateMeter();
     master.refreshMoves();
+    if (simplePage.isVisible()) simplePage.refresh();
     presetBar.refresh();
 
     // MIDI learn: say what is waiting, then what was learned

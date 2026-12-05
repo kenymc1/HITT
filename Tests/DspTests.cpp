@@ -140,6 +140,32 @@ int main()
         CHECK (a.comp.squeeze == b.comp.squeeze && a.sat.edge == b.sat.edge && a.sub.levelDb == b.sub.levelDb, "INTENSITY 100%% is neutral");
         applyIntensity (b, 2.0f);
         CHECK (b.comp.squeeze > a.comp.squeeze && b.air.amount > a.air.amount, "INTENSITY 200%% pushes the modules harder");
+
+        // SIMPLE macros at 0 change nothing (old sessions sound the same)
+        {
+            EngineParams x, y; applyMacros (y, {});
+            bool same = x.comp.squeeze == y.comp.squeeze && x.sat.edge == y.sat.edge && x.sub.levelDb == y.sub.levelDb
+                     && x.air.amount == y.air.amount && x.punch.bite == y.punch.bite && x.clip.grit == y.clip.grit;
+            for (int m = 0; m < kNumModules; ++m) same = same && x.slot[(size_t) m].on == y.slot[(size_t) m].on && x.slot[(size_t) m].mix == y.slot[(size_t) m].mix;
+            CHECK (same, "SIMPLE macros at 0 are neutral");
+            Macros k; k.punch = 1; k.body = 1; k.crunch = 1; k.shine = 1; k.space = 1;
+            applyMacros (y, k);
+            CHECK (y.punch.bite > x.punch.bite && y.sub.levelDb > x.sub.levelDb && y.sat.edge > x.sat.edge && y.air.amount > x.air.amount,
+                   "SIMPLE macros push their modules");
+            CHECK (y.slot[kSub].on && y.slot[kBite].on && y.slot[kVerb].on, "SIMPLE macros switch on the modules they need");
+        }
+        // MORPH: ends match the two settings, the middle sits between
+        {
+            EngineParams x, y;
+            y.comp.squeeze = 0.9f; y.sub.tuneHz = 80; y.slot[kVerb].on = true; y.slot[kVerb].mix = 0.6f; y.slot[kSat].mode = 2;
+            const auto t0 = morphParams (x, y, 0.0f), t1 = morphParams (x, y, 1.0f), h = morphParams (x, y, 0.5f);
+            CHECK (t0.comp.squeeze == x.comp.squeeze && t0.sub.tuneHz == x.sub.tuneHz && t0.slot[kVerb].on == x.slot[kVerb].on, "MORPH at 0 is the current setting");
+            CHECK (std::abs (t1.comp.squeeze - y.comp.squeeze) < 1e-6f && std::abs (t1.sub.tuneHz - y.sub.tuneHz) < 1e-3f
+                     && t1.slot[kVerb].on && std::abs (t1.slot[kVerb].mix - 0.6f) < 1e-6f, "MORPH at 100%% is the target snapshot");
+            CHECK (h.comp.squeeze > x.comp.squeeze && h.comp.squeeze < y.comp.squeeze && h.sub.tuneHz > x.sub.tuneHz && h.sub.tuneHz < y.sub.tuneHz
+                     && h.slot[kVerb].on && h.slot[kVerb].mix > 0 && h.slot[kVerb].mix < 0.6f, "MORPH halfway sits between and fades VERB in");
+            CHECK (morphParams (x, y, 1.0f).linearPhase == x.linearPhase, "MORPH never changes the phase mode (no latency jump)");
+        }
     }
 
     for (int lp = 0; lp < 2; ++lp)
@@ -712,6 +738,43 @@ int main()
             std::printf ("  GROOVE follower: %.2f on the hits, %.2f between them\n", onHit, between);
             CHECK (onHit > 0.7f && between < 0.3f, "GROOVE follows the hits");
         }
+    }
+
+    // SIMPLE and MORPH through the engine: macros at 0 render the same, macros up stay clean
+    {
+        auto in = makeDrumLoop (kSR, 2.0f);
+        Engine e1; e1.prepare (kSR, 512, 2);
+        Engine e2; e2.prepare (kSR, 512, 2);
+        EngineParams plain, zero; applyMacros (zero, {});
+        auto o1 = in, o2 = in; render (e1, o1, plain); render (e2, o2, zero);
+        float maxErr = 0;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < in.getNumSamples(); ++i) maxErr = std::max (maxErr, std::abs (o1.getSample (c, i) - o2.getSample (c, i)));
+        CHECK (maxErr == 0.0f, "SIMPLE macros at 0 render bit-identical (max diff %g)", maxErr);
+
+        for (int which = 0; which < 5; ++which)
+        {
+            Engine e3; e3.prepare (kSR, 512, 2);
+            EngineParams p; Macros k;
+            float* f[] { &k.punch, &k.body, &k.crunch, &k.shine, &k.space };
+            *f[which] = 1.0f; applyMacros (p, k); applyIntensity (p, 2.0f);
+            auto o3 = in; render (e3, o3, p);
+            float diff = 0;
+            for (int i = 0; i < in.getNumSamples(); ++i) diff = std::max (diff, std::abs (o3.getSample (0, i) - o1.getSample (0, i)));
+            static const char* names[] { "PUNCH", "BODY", "CRUNCH", "SHINE", "SPACE" };
+            CHECK (allFinite (o3) && peakDb (o3) < 6.0f && diff > 1e-3f, "SIMPLE %s at 100%% (INTENSITY 200%%) changes the sound and stays finite (peak %.1f dB)", names[which], peakDb (o3));
+        }
+
+        // MORPH swept 0 to 100% over the loop stays finite
+        Engine e4; e4.prepare (kSR, 512, 2);
+        EngineParams a, b; b.comp.squeeze = 0.9f; b.slot[kVerb].on = true; b.slot[kVerb].mix = 0.5f; b.slot[kSat].mode = 3; b.sub.tuneHz = 70; b.slot[kSub].on = true;
+        auto o4 = in;
+        for (int s = 0; s < o4.getNumSamples(); s += 256)
+        {
+            const int n = std::min (256, o4.getNumSamples() - s);
+            juce::AudioBuffer<float> blk (o4.getArrayOfWritePointers(), 2, s, n);
+            e4.process (blk, morphParams (a, b, (float) s / o4.getNumSamples()));
+        }
+        CHECK (allFinite (o4) && peakDb (o4) < 6.0f, "MORPH swept 0 to 100%% stays clean (peak %.1f dB)", peakDb (o4));
     }
 
     std::printf ("\n%d checks, %d failed\n", checks, failures);

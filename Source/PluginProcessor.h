@@ -72,6 +72,18 @@ public:
     void selectSnapshot (int i);
     void copySnapshotTo (int i);
 
+    // ---- MORPH: blend from the active snapshot to another one
+    static bool isMorphParam (const juce::String& id);
+    int getMorphTarget() const;
+    /** True when the target is another snapshot that holds settings, so MORPH has something to blend to. */
+    bool morphTargetReady() const;
+    /** The preset name a snapshot was made from, or empty. */
+    juce::String getSnapshotName (int i) const;
+
+    // ---- SIMPLE or FULL view (new instances open in SIMPLE, sessions from before 0.5 in FULL)
+    bool isSimpleView() const { return (bool) apvts.state.getProperty ("uiSimple", true); }
+    void setSimpleView (bool simple) { apvts.state.setProperty ("uiSimple", simple, nullptr); }
+
     // ---- undo and redo
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
@@ -140,6 +152,7 @@ private:
     static std::string moveToString (const MoveAssign& a);
     static MoveAssign moveFromString (const juce::String& s);
     void setParamPlain (const juce::String& id, float plain);
+    void updateMorphTarget();
     void handleAsyncUpdate() override;
     void timerCallback() override;
     void runCalibrationAnalysis();
@@ -177,6 +190,12 @@ private:
     float lfoRandom = 0.0f, lfoRandomTarget = 0.0f, lfoLastPhase = 0.0f;
     juce::Random lfoRng { 0x4c464f };
     std::atomic<float>* p (const std::string& id) const { return paramMap.at (id); }
+
+    // MORPH target: written on the message thread under morphLock, copied by the audio thread when it can
+    juce::SpinLock morphLock;
+    hitt::EngineParams morphTarget, morphTargetRt;
+    bool morphValid = false, morphValidRt = false;
+    int morphSerial = 0, morphSerialRt = -1;
 
     std::atomic<bool> lastLinear { false };
     double currentRate = 44100.0;

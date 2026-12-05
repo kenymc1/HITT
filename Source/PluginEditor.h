@@ -5,6 +5,7 @@
 #include "gui/PresetBar.h"
 #include "gui/MasterStrip.h"
 #include "gui/AboutSplash.h"
+#include "gui/SimplePage.h"
 
 class HittAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                        public juce::DragAndDropContainer,
@@ -36,6 +37,7 @@ private:
     void timerCallback() override;
     mcea::AboutInfo makeAboutInfo();
     void selectModule (int m);
+    void setSimpleView (bool simple);
     void showMessage (const juce::String& text, double seconds = 6.0);
 
     HittAudioProcessor& proc;
@@ -53,6 +55,8 @@ private:
     hitt::ui::ChainStrip chain;
     juce::OwnedArray<hitt::ui::ModulePanel> panels;
     hitt::ui::MasterStrip master;
+    hitt::ui::SimplePage simplePage;
+    juce::TextButton simpleViewButton { "SIMPLE" };
     mcea::LogoHotspot logoHotspot;
     std::unique_ptr<mcea::AboutSplash> about;
     juce::TooltipWindow tooltipWindow { this, 700 };
