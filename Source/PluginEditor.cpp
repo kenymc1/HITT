@@ -11,7 +11,7 @@ static const juce::String simpleHint = "SIMPLE: each big knob moves several modu
 HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p), topDisplay (p), browser (p), presetBar (p, browser),
       chain (p, [this] (int m) { selectModule (m); }, ghosts), master (p),
-      simplePage (p)
+      simplePage (p), viewBar (p)
 {
     setLookAndFeel (&lnf);
     tooltipWindow.setLookAndFeel (&lnf);
@@ -81,13 +81,10 @@ HittAudioProcessorEditor::HittAudioProcessorEditor (HittAudioProcessor& p)
     content.addAndMakeVisible (master);
     master.onMessage = [this] (const juce::String& t) { showMessage (t); };
     content.addChildComponent (simplePage);
-    simplePage.onShowFull = [this] { setSimpleView (false); };
     simplePage.onMessage = [this] (const juce::String& t) { showMessage (t); };
-    simpleViewButton.setColour (juce::TextButton::buttonColourId, col::gold.withAlpha (0.18f));
-    simpleViewButton.setColour (juce::TextButton::textColourOffId, col::gold);
-    simpleViewButton.setTooltip ("SIMPLE: five big knobs, each one moves several modules at once. Your settings here stay as they are.");
-    simpleViewButton.onClick = [this] { setSimpleView (true); };
-    content.addChildComponent (simpleViewButton);
+    viewBar.onSetView = [this] (bool simple) { setSimpleView (simple); };
+    viewBar.onMessage = [this] (const juce::String& t) { showMessage (t); };
+    content.addAndMakeVisible (viewBar);
     content.addChildComponent (browser);
 
     // the HITT logo opens About: the version, and how to use HITT with a MIDI controller
@@ -131,7 +128,7 @@ void HittAudioProcessorEditor::setSimpleView (bool simple)
 {
     proc.setSimpleView (simple);
     simplePage.setVisible (simple);
-    simpleViewButton.setVisible (! simple);
+    viewBar.setSimple (simple);
     chain.setVisible (! simple);
     master.setVisible (! simple);
     for (auto* pnl : panels) pnl->setVisible (! simple && pnl->module == selected);
@@ -164,11 +161,11 @@ void HittAudioProcessorEditor::resized()
     outKnob->setBounds (933, 4, 62, 70);
     presetBar.setBounds (PresetBar::barX, PresetBar::barY, PresetBar::barW, PresetBar::barH);
     topDisplay.setBounds (18, 116, (int) TopDisplay::width, (int) TopDisplay::height);
-    chain.setBounds (16, 260, designW - 32, 70);
-    for (auto* pnl : panels) pnl->setBounds (16, 338, 772, 360);
-    master.setBounds (796, 338, 188, 360);
+    viewBar.setBounds (ViewBar::barX, ViewBar::barY, ViewBar::barW, ViewBar::barH);
+    chain.setBounds (16, 300, designW - 32, 70);
+    for (auto* pnl : panels) pnl->setBounds (16, 378, 772, 360);
+    master.setBounds (796, 378, 188, 360);
     simplePage.setBounds (SimplePage::pageX, SimplePage::pageY, SimplePage::pageW, SimplePage::pageH);
-    simpleViewButton.setBounds (PresetBar::barX + 784, PresetBar::barY, 68, PresetBar::barH);
     browser.setBounds (0, 0, designW, designH);
     logoHotspot.setBounds (10, 4, 300, 64);
     if (about != nullptr) about->setBounds (0, 0, designW, designH);
@@ -207,7 +204,7 @@ mcea::AboutInfo HittAudioProcessorEditor::makeAboutInfo()
     s.drawCompanyLogo = [this] (juce::Graphics& g, float cx, float cy)
     {
         juce::Graphics::ScopedSaveState st (g);
-        g.addTransform (juce::AffineTransform::translation (cx - designW * 0.5f, cy - 756.0f));
+        g.addTransform (juce::AffineTransform::translation (cx - designW * 0.5f, cy - badgeY));
         content.paintBadge (g);
     };
     return i;
@@ -238,7 +235,7 @@ void HittAudioProcessorEditor::Content::paintBadge (juce::Graphics& g)
     // the McEastlandAudio logo (style C), centred at the bottom: McEastland bold in gold, Audio light,
     // one word, with one-colour level bars on each side that shrink outward
     using W = HittLookAndFeel::Weight;
-    const float cx = (float) getWidth() * 0.5f, cy = 756.0f, h = 9.5f;
+    const float cx = (float) getWidth() * 0.5f, cy = badgeY, h = 9.5f;
     const auto fb = HittLookAndFeel::inter (W::extraBold, h * 1.38f), fl = HittLookAndFeel::inter (W::light, h * 1.38f);
     const float w1 = juce::GlyphArrangement::getStringWidth (fb, "McEastland");
     const float w2 = juce::GlyphArrangement::getStringWidth (fl, "Audio");
@@ -363,6 +360,7 @@ void HittAudioProcessorEditor::timerCallback()
     for (auto* pnl : panels) if (pnl->isVisible()) pnl->updateMeter();
     master.refreshMoves();
     if (simplePage.isVisible()) simplePage.refresh();
+    viewBar.refresh();
     presetBar.refresh();
 
     // MIDI learn: say what is waiting, then what was learned

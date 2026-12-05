@@ -20,8 +20,9 @@ public:
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 
-    static constexpr int designW = 1000, designH = 776;
-    static constexpr int infoY = 712;
+    static constexpr int designW = 1000, designH = 812;
+    static constexpr int infoY = 748;
+    static constexpr float badgeY = 792.0f;
 
 private:
     class Content final : public juce::Component
@@ -56,7 +57,7 @@ private:
     juce::OwnedArray<hitt::ui::ModulePanel> panels;
     hitt::ui::MasterStrip master;
     hitt::ui::SimplePage simplePage;
-    juce::TextButton simpleViewButton { "SIMPLE" };
+    hitt::ui::ViewBar viewBar;
     mcea::LogoHotspot logoHotspot;
     std::unique_ptr<mcea::AboutSplash> about;
     juce::TooltipWindow tooltipWindow { this, 700 };
